@@ -1,0 +1,6 @@
+{
+  "name": "AzulPlan — Planilha Inteligente",
+  "description": "Aplicativo de planilhas completo estilo Excel com interface moderna em azul claro, fórmulas em português e inglês, gráficos, tabela dinâmica e importação/exportação XLSX.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
