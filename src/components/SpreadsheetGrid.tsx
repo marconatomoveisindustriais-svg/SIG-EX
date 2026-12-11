@@ -19,6 +19,7 @@ import {
   rangeToA1,
 } from '../utils/cellCoords';
 import { computeFilteredOutRows } from '../utils/sheetOperations';
+import { sanitizeHyperlink } from '../utils/xlsxIO';
 import { FloatingChart } from './FloatingChart';
 
 interface SpreadsheetGridProps {
@@ -952,25 +953,30 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                           />
                         ) : (
                           <div className="flex h-full w-full items-center justify-between gap-1 overflow-hidden">
-                            {cell?.hyperlink ? (
-                              <a
-                                href={cell.hyperlink}
-                                target="_blank"
-                                rel="noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                className="truncate text-sky-600 underline hover:text-sky-800"
-                              >
-                                {displayVal}
-                              </a>
-                            ) : (
-                              <span
-                                className={`min-w-0 flex-1 ${
-                                  st.wrapText ? 'whitespace-normal' : 'truncate'
-                                }`}
-                              >
-                                {displayVal}
-                              </span>
-                            )}
+                            {(() => {
+                              const safeHref = cell?.hyperlink
+                                ? sanitizeHyperlink(cell.hyperlink)
+                                : undefined;
+                              return safeHref ? (
+                                <a
+                                  href={safeHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="truncate text-sky-600 underline hover:text-sky-800"
+                                >
+                                  {displayVal}
+                                </a>
+                              ) : (
+                                <span
+                                  className={`min-w-0 flex-1 ${
+                                    st.wrapText ? 'whitespace-normal' : 'truncate'
+                                  }`}
+                                >
+                                  {displayVal}
+                                </span>
+                              );
+                            })()}
 
                             {/* Data Validation Dropdown Trigger */}
                             {isActive && cell?.validation?.type === 'list' && cell.validation.options && (

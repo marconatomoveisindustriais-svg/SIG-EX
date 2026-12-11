@@ -173,13 +173,6 @@ const TEXT_SWATCHES = [
   { label: 'Branco', value: '#FFFFFF' },
 ];
 
-const ACCENT_HEADERS: Record<ThemeAccent, string> = {
-  sky: 'bg-[#E6F3FF] border-sky-200',
-  ocean: 'bg-[#E0F2FE] border-sky-300',
-  cobalt: 'bg-[#EBF1FF] border-blue-200',
-  indigo: 'bg-[#EEF2FF] border-indigo-200',
-};
-
 export const Ribbon: React.FC<RibbonProps> = (props) => {
   const {
     activeTab,
@@ -200,6 +193,10 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
     tracePrecedents,
     zoom,
   } = props;
+
+  // Mantém compatibilidade com props de workbook sem exibir seletor de tema no menu
+  void themeAccent;
+  void onChangeThemeAccent;
 
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [commandQuery, setCommandQuery] = useState('');
@@ -237,9 +234,10 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
     title: string;
     active?: boolean;
     disabled?: boolean;
+    onGreenBg?: boolean;
     children: React.ReactNode;
     label?: string;
-  }> = ({ onClick, title, active, disabled, children, label }) => (
+  }> = ({ onClick, title, active, disabled, onGreenBg, children, label }) => (
     <button
       type="button"
       disabled={disabled}
@@ -248,12 +246,16 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
         closeMenus();
         onClick();
       }}
-      className={`flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors whitespace-nowrap shrink-0 ${
+      className={`flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-black ${
         disabled
-          ? 'cursor-not-allowed text-slate-300'
+          ? onGreenBg
+            ? 'cursor-not-allowed text-black/35'
+            : 'cursor-not-allowed text-slate-300'
+          : onGreenBg
+          ? 'text-black hover:bg-black/10'
           : active
-          ? 'bg-sky-100 text-sky-800 ring-1 ring-sky-300'
-          : 'text-slate-700 hover:bg-sky-50 hover:text-sky-900'
+          ? 'bg-[#76B900]/20 text-black ring-1 ring-[#76B900]'
+          : 'text-[#0A0A0A] hover:bg-[#76B900]/12 hover:text-black'
       }`}
     >
       {children}
@@ -273,48 +275,46 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
         closeMenus();
         onClick();
       }}
-      className={`flex flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-1 text-[10.5px] font-medium leading-tight transition-colors whitespace-nowrap shrink-0 ${
+      className={`flex flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-1 text-[10.5px] font-medium leading-tight transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-black ${
         active
-          ? 'bg-sky-100 text-sky-900 ring-1 ring-sky-300'
-          : 'text-slate-700 hover:bg-sky-50 hover:text-sky-900'
+          ? 'bg-[#76B900]/20 text-black ring-1 ring-[#76B900]'
+          : 'text-[#0A0A0A] hover:bg-[#76B900]/12 hover:text-black'
       }`}
     >
-      <span className="text-sky-600">{icon}</span>
+      <span className="text-[#76B900]">{icon}</span>
       <span>{label}</span>
     </button>
   );
 
   return (
     <header className="no-print select-none">
-      {/* Top Window Bar (Light-Blue Modern Header) */}
-      <div
-        className={`flex items-center justify-between gap-3 border-b px-3 py-1 ${ACCENT_HEADERS[themeAccent]}`}
-      >
+      {/* Top Window Bar (NVIDIA Green & Black Menu Header) */}
+      <div className="flex items-center justify-between gap-3 border-b border-[#5E9400] bg-[#76B900] px-3 py-1 text-black">
         {/* Brand + Quick Access Toolbar */}
         <div className="flex items-center gap-3 shrink-0">
           <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-600 text-white shadow-xs">
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-black text-[#76B900] shadow-xs">
               <FileSpreadsheet className="h-4 w-4" strokeWidth={1.75} />
             </div>
-            <span className="text-sm font-bold tracking-tight text-sky-950 whitespace-nowrap">
+            <span className="text-sm font-bold tracking-tight text-black whitespace-nowrap">
               Logistica.Excel
             </span>
           </div>
 
-          <div className="h-4 w-px bg-sky-200" />
+          <div className="h-4 w-px bg-black/20" />
 
           {/* Barra de Acesso Rápido */}
           <div className="flex items-center gap-0.5">
-            <IconBtn onClick={props.onSaveNow} title="Salvar alterações (Ctrl+S)">
-              <Save className="h-3.5 w-3.5 text-sky-700" strokeWidth={1.75} />
+            <IconBtn onGreenBg onClick={props.onSaveNow} title="Salvar alterações (Ctrl+S)">
+              <Save className="h-3.5 w-3.5 text-black" strokeWidth={1.75} />
             </IconBtn>
-            <IconBtn onClick={props.onUndo} disabled={!canUndo} title="Desfazer (Ctrl+Z)">
+            <IconBtn onGreenBg onClick={props.onUndo} disabled={!canUndo} title="Desfazer (Ctrl+Z)">
               <Undo2 className="h-3.5 w-3.5" strokeWidth={1.75} />
             </IconBtn>
-            <IconBtn onClick={props.onRedo} disabled={!canRedo} title="Refazer (Ctrl+Y)">
+            <IconBtn onGreenBg onClick={props.onRedo} disabled={!canRedo} title="Refazer (Ctrl+Y)">
               <Redo2 className="h-3.5 w-3.5" strokeWidth={1.75} />
             </IconBtn>
-            <IconBtn onClick={props.onPrint} title="Imprimir (Ctrl+P)">
+            <IconBtn onGreenBg onClick={props.onPrint} title="Imprimir (Ctrl+P)">
               <Printer className="h-3.5 w-3.5" strokeWidth={1.75} />
             </IconBtn>
           </div>
@@ -339,14 +339,14 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                   setEditingTitle(false);
                 }
               }}
-              className="w-64 rounded-md border border-sky-400 bg-white px-2.5 py-0.5 text-center text-xs font-semibold text-slate-900 outline-none"
+              className="w-64 rounded-md border border-black bg-white px-2.5 py-0.5 text-center text-xs font-semibold text-black outline-none"
             />
           ) : (
             <button
               type="button"
               onClick={() => setEditingTitle(true)}
               title="Clique para renomear o arquivo"
-              className="truncate max-w-xs rounded-md px-2.5 py-0.5 text-xs font-semibold text-sky-950 transition-colors hover:bg-white/70"
+              className="truncate max-w-xs rounded-md px-2.5 py-0.5 text-xs font-semibold text-black transition-colors hover:bg-white/75 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-black"
             >
               {workbookTitle}
             </button>
@@ -356,16 +356,16 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
         {/* Command Search + Export CTA */}
         <div className="flex items-center gap-3 shrink-0">
           <div className="relative hidden md:block">
-            <Search className="absolute top-1.5 left-2.5 h-3.5 w-3.5 text-sky-700/60" />
+            <Search className="absolute top-1.5 left-2.5 h-3.5 w-3.5 text-black/70" />
             <input
               type="text"
               value={commandQuery}
               onChange={(e) => setCommandQuery(e.target.value)}
               placeholder="Pesquisar comando..."
-              className="w-48 rounded-lg border border-sky-200/90 bg-white/80 py-1 pr-2.5 pl-8 text-xs text-slate-800 outline-none placeholder:text-slate-400 focus:border-sky-400 focus:bg-white"
+              className="w-48 rounded-lg border border-black/25 bg-white/95 py-1 pr-2.5 pl-8 text-xs text-black outline-none placeholder:text-neutral-500 focus:border-black focus:bg-white"
             />
             {quickCommands.length > 0 && (
-              <div className="absolute top-full right-0 z-50 mt-1 w-64 rounded-lg border border-sky-200 bg-white py-1 shadow-xl">
+              <div className="absolute top-full right-0 z-50 mt-1 w-64 rounded-lg border border-[#76B900]/60 bg-white py-1 shadow-xl">
                 {quickCommands.map((cmd) => (
                   <button
                     key={cmd.label}
@@ -374,7 +374,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                       cmd.run();
                       setCommandQuery('');
                     }}
-                    className="block w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-sky-50 hover:text-sky-900"
+                    className="block w-full px-3 py-1.5 text-left text-xs text-[#0A0A0A] hover:bg-[#76B900]/15 hover:text-black"
                   >
                     {cmd.label}
                   </button>
@@ -386,20 +386,23 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
           <button
             type="button"
             onClick={props.onToggleAiPanel}
-            className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-black ${
               props.aiPanelOpen
-                ? 'border-sky-500 bg-sky-100 text-sky-900 shadow-xs'
-                : 'border-sky-300 bg-white text-sky-800 hover:bg-sky-50'
+                ? 'border-black bg-black text-[#76B900] shadow-xs'
+                : 'border-black/40 bg-white text-black hover:bg-neutral-100'
             }`}
           >
-            <Bot className="h-3.5 w-3.5 text-sky-600" strokeWidth={1.75} />
+            <Bot
+              className={`h-3.5 w-3.5 ${props.aiPanelOpen ? 'text-[#76B900]' : 'text-[#5E9400]'}`}
+              strokeWidth={1.75}
+            />
             Agente IA
           </button>
 
           <button
             type="button"
             onClick={props.onExportXlsx}
-            className="flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-sky-700 whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 rounded-lg bg-black px-3 py-1.5 text-xs font-semibold text-[#76B900] shadow-xs transition-colors hover:bg-neutral-900 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white"
           >
             <Download className="h-3.5 w-3.5" strokeWidth={1.75} />
             Exportar .xlsx
@@ -408,7 +411,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
       </div>
 
       {/* Ribbon Tab Navigation Bar */}
-      <nav className="flex items-center gap-0.5 border-b border-sky-100 bg-[#F4F9FF] px-3 pt-0.5">
+      <nav className="flex items-center gap-0.5 border-b border-[#5E9400] bg-[#76B900] px-3 pt-0.5">
         {tabs.map((tab) => {
           const isFile = tab.id === 'arquivo';
           const isActive = activeTab === tab.id;
@@ -424,12 +427,12 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                   onSelectTab(tab.id);
                 }
               }}
-              className={`rounded-t-md px-3 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors ${
+              className={`rounded-t-md px-3 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-black ${
                 isFile
-                  ? 'mr-1 bg-sky-600 text-white hover:bg-sky-700'
+                  ? 'mr-1 bg-black font-semibold text-[#76B900] hover:bg-neutral-900'
                   : isActive
-                  ? 'border border-b-white border-sky-200 bg-white font-semibold text-sky-800 -mb-px'
-                  : 'text-slate-600 hover:bg-sky-100/60 hover:text-sky-900'
+                  ? 'border border-x-[#5E9400] border-t-[#5E9400] border-b-2 border-b-black bg-white font-semibold text-black -mb-px'
+                  : 'text-black hover:bg-black/10'
               }`}
             >
               {tab.label}
@@ -439,7 +442,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
       </nav>
 
       {/* Ribbon Toolbar Content */}
-      <div className="relative flex min-h-[62px] items-stretch gap-2 overflow-x-auto border-b border-sky-200/80 bg-white px-3 py-1">
+      <div className="relative flex min-h-[62px] items-stretch gap-2 overflow-x-auto border-b border-[#76B900]/40 bg-white px-3 py-1">
         {/* === PÁGINA INICIAL === */}
         {activeTab === 'inicio' && (
           <>
@@ -455,10 +458,10 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                 </div>
                 <div className="flex flex-col gap-0.5">
                   <IconBtn onClick={props.onCut} title="Recortar (Ctrl+X)" label="Recortar">
-                    <Scissors className="h-3 w-3 text-sky-600" strokeWidth={1.75} />
+                    <Scissors className="h-3 w-3 text-[#76B900]" strokeWidth={1.75} />
                   </IconBtn>
                   <IconBtn onClick={props.onCopy} title="Copiar (Ctrl+C)" label="Copiar">
-                    <Copy className="h-3 w-3 text-sky-600" strokeWidth={1.75} />
+                    <Copy className="h-3 w-3 text-[#76B900]" strokeWidth={1.75} />
                   </IconBtn>
                   <IconBtn
                     onClick={props.onToggleFormatPainter}
@@ -466,7 +469,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                     title="Pincel de Formatação — copie o estilo da célula atual"
                     label="Pincel"
                   >
-                    <Paintbrush className="h-3 w-3 text-sky-600" strokeWidth={1.75} />
+                    <Paintbrush className="h-3 w-3 text-[#76B900]" strokeWidth={1.75} />
                   </IconBtn>
                 </div>
               </div>
@@ -482,7 +485,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                   <select
                     value={activeCellStyle.fontFamily || 'Plus Jakarta Sans'}
                     onChange={(e) => props.onUpdateStyle({ fontFamily: e.target.value })}
-                    className="h-[22px] w-24 rounded border border-slate-200 bg-slate-50/70 px-1.5 text-[11px] text-slate-700 outline-none focus:border-sky-400"
+                    className="h-[22px] w-24 rounded border border-slate-200 bg-slate-50/70 px-1.5 text-[11px] text-[#0A0A0A] outline-none focus:border-[#76B900] focus-visible:outline-2 focus-visible:outline-black"
                   >
                     <option value="Plus Jakarta Sans">Jakarta Sans</option>
                     <option value="Arial">Arial</option>
@@ -493,7 +496,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                   <select
                     value={activeCellStyle.fontSize || 12}
                     onChange={(e) => props.onUpdateStyle({ fontSize: Number(e.target.value) })}
-                    className="tabular-nums h-[22px] w-11 rounded border border-slate-200 bg-slate-50/70 px-1 text-[11px] text-slate-700 outline-none focus:border-sky-400"
+                    className="tabular-nums h-[22px] w-11 rounded border border-slate-200 bg-slate-50/70 px-1 text-[11px] text-[#0A0A0A] outline-none focus:border-[#76B900] focus-visible:outline-2 focus-visible:outline-black"
                   >
                     {[9, 10, 11, 12, 13, 14, 16, 18, 20, 24, 28].map((sz) => (
                       <option key={sz} value={sz}>
@@ -543,13 +546,13 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                       type="button"
                       onClick={() => toggleMenu('borders')}
                       title="Bordas"
-                      className="flex items-center gap-0.5 rounded px-1.5 py-1 text-slate-700 hover:bg-sky-50"
+                      className="flex items-center gap-0.5 rounded px-1.5 py-1 text-[#0A0A0A] hover:bg-[#76B900]/12 focus-visible:outline-2 focus-visible:outline-black"
                     >
                       <Grid3X3 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      <ChevronDown className="h-2.5 w-2.5 text-slate-400" />
+                      <ChevronDown className="h-2.5 w-2.5 text-slate-500" />
                     </button>
                     {openMenu === 'borders' && (
-                      <div className="fixed z-50 mt-1 w-40 rounded-lg border border-sky-200 bg-white py-1 shadow-xl">
+                      <div className="fixed z-50 mt-1 w-40 rounded-lg border border-[#76B900]/60 bg-white py-1 shadow-xl">
                         {[
                           { id: 'all', label: 'Todas as bordas' },
                           { id: 'outer', label: 'Bordas externas' },
@@ -564,7 +567,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                               props.onApplyBorder(b.id as 'all' | 'outer' | 'bottom' | 'top' | 'none');
                               closeMenus();
                             }}
-                            className="block w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-sky-50"
+                            className="block w-full px-3 py-1.5 text-left text-xs text-[#0A0A0A] hover:bg-[#76B900]/15"
                           >
                             {b.label}
                           </button>
@@ -579,13 +582,13 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                       type="button"
                       onClick={() => toggleMenu('fill')}
                       title="Cor de preenchimento"
-                      className="flex items-center gap-0.5 rounded px-1.5 py-1 text-slate-700 hover:bg-sky-50"
+                      className="flex items-center gap-0.5 rounded px-1.5 py-1 text-[#0A0A0A] hover:bg-[#76B900]/12 focus-visible:outline-2 focus-visible:outline-black"
                     >
-                      <PaintBucket className="h-3.5 w-3.5 text-sky-600" strokeWidth={1.75} />
-                      <ChevronDown className="h-2.5 w-2.5 text-slate-400" />
+                      <PaintBucket className="h-3.5 w-3.5 text-[#76B900]" strokeWidth={1.75} />
+                      <ChevronDown className="h-2.5 w-2.5 text-slate-500" />
                     </button>
                     {openMenu === 'fill' && (
-                      <div className="fixed z-50 mt-1 w-44 rounded-lg border border-sky-200 bg-white p-2 shadow-xl">
+                      <div className="fixed z-50 mt-1 w-44 rounded-lg border border-[#76B900]/60 bg-white p-2 shadow-xl">
                         <p className="mb-1.5 text-[10px] font-semibold text-slate-500">Preenchimento</p>
                         <div className="grid grid-cols-4 gap-1.5">
                           {FILL_SWATCHES.map((sw) => (
@@ -612,13 +615,13 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                       type="button"
                       onClick={() => toggleMenu('textcolor')}
                       title="Cor da fonte"
-                      className="flex items-center gap-0.5 rounded px-1.5 py-1 text-slate-700 hover:bg-sky-50"
+                      className="flex items-center gap-0.5 rounded px-1.5 py-1 text-[#0A0A0A] hover:bg-[#76B900]/12 focus-visible:outline-2 focus-visible:outline-black"
                     >
                       <Type className="h-3.5 w-3.5" strokeWidth={1.75} />
-                      <ChevronDown className="h-2.5 w-2.5 text-slate-400" />
+                      <ChevronDown className="h-2.5 w-2.5 text-slate-500" />
                     </button>
                     {openMenu === 'textcolor' && (
-                      <div className="fixed z-50 mt-1 w-44 rounded-lg border border-sky-200 bg-white p-2 shadow-xl">
+                      <div className="fixed z-50 mt-1 w-44 rounded-lg border border-[#76B900]/60 bg-white p-2 shadow-xl">
                         <p className="mb-1.5 text-[10px] font-semibold text-slate-500">Cor do texto</p>
                         <div className="grid grid-cols-4 gap-1.5">
                           {TEXT_SWATCHES.map((sw) => (
@@ -677,7 +680,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                     title="Quebrar texto automaticamente"
                     label="Quebrar"
                   >
-                    <WrapText className="h-3.5 w-3.5 text-sky-600" strokeWidth={1.75} />
+                    <WrapText className="h-3.5 w-3.5 text-[#76B900]" strokeWidth={1.75} />
                   </IconBtn>
                 </div>
 
@@ -709,7 +712,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                     title="Mesclar e Centralizar"
                     label="Mesclar"
                   >
-                    <Merge className="h-3.5 w-3.5 text-sky-600" strokeWidth={1.75} />
+                    <Merge className="h-3.5 w-3.5 text-[#76B900]" strokeWidth={1.75} />
                   </IconBtn>
                 </div>
               </div>
@@ -726,7 +729,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                   onChange={(e) =>
                     props.onUpdateStyle({ numberFormat: e.target.value as NumberFormatType })
                   }
-                  className="h-[22px] w-28 rounded border border-slate-200 bg-slate-50/70 px-1.5 text-[11px] text-slate-700 outline-none focus:border-sky-400"
+                  className="h-[22px] w-28 rounded border border-slate-200 bg-slate-50/70 px-1.5 text-[11px] text-[#0A0A0A] outline-none focus:border-[#76B900] focus-visible:outline-2 focus-visible:outline-black"
                 >
                   <option value="general">Geral</option>
                   <option value="number">Número (1.000,00)</option>
@@ -758,14 +761,14 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                     title="Aumentar casas decimais"
                     label=".00"
                   >
-                    <span className="text-[10px] text-sky-600">+</span>
+                    <span className="text-[10px] font-bold text-[#76B900]">+</span>
                   </IconBtn>
                   <IconBtn
                     onClick={() => props.onAdjustDecimals(-1)}
                     title="Diminuir casas decimais"
                     label=".0"
                   >
-                    <span className="text-[10px] text-slate-500">-</span>
+                    <span className="text-[10px] text-slate-600">-</span>
                   </IconBtn>
                 </div>
               </div>
@@ -789,7 +792,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                     label="Tabela"
                   />
                   {openMenu === 'tableStyle' && (
-                    <div className="fixed z-50 mt-1 w-48 rounded-lg border border-sky-200 bg-white p-2 shadow-xl">
+                    <div className="fixed z-50 mt-1 w-48 rounded-lg border border-[#76B900]/60 bg-white p-2 shadow-xl">
                       <p className="mb-1.5 text-[10px] font-semibold text-slate-500">
                         Formatar seleção como tabela
                       </p>
@@ -799,7 +802,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                           props.onFormatAsTable('sky');
                           closeMenus();
                         }}
-                        className="mb-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-sky-50"
+                        className="mb-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-[#0A0A0A] hover:bg-[#76B900]/15"
                       >
                         <span className="h-3 w-5 rounded bg-sky-500" />
                         Azul Celeste
@@ -810,7 +813,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                           props.onFormatAsTable('ocean');
                           closeMenus();
                         }}
-                        className="mb-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-sky-50"
+                        className="mb-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-[#0A0A0A] hover:bg-[#76B900]/15"
                       >
                         <span className="h-3 w-5 rounded bg-blue-700" />
                         Azul Oceano
@@ -821,7 +824,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                           props.onFormatAsTable('slate');
                           closeMenus();
                         }}
-                        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-sky-50"
+                        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-[#0A0A0A] hover:bg-[#76B900]/15"
                       >
                         <span className="h-3 w-5 rounded bg-slate-700" />
                         Ardósia Minimal
@@ -839,16 +842,16 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
             <div className="flex flex-col justify-between border-r border-slate-200 pr-2">
               <div className="grid grid-cols-2 gap-x-1 gap-y-0.5">
                 <IconBtn onClick={props.onInsertRow} title="Inserir linha acima" label="Linha">
-                  <Plus className="h-3 w-3 text-sky-600" strokeWidth={1.75} />
+                  <Plus className="h-3 w-3 text-[#76B900]" strokeWidth={1.75} />
                 </IconBtn>
                 <IconBtn onClick={props.onInsertCol} title="Inserir coluna à esquerda" label="Coluna">
-                  <Columns3 className="h-3 w-3 text-sky-600" strokeWidth={1.75} />
+                  <Columns3 className="h-3 w-3 text-[#76B900]" strokeWidth={1.75} />
                 </IconBtn>
                 <IconBtn onClick={props.onDeleteRow} title="Excluir linha" label="Excl. Lin.">
                   <Trash2 className="h-3 w-3 text-rose-500" strokeWidth={1.75} />
                 </IconBtn>
                 <IconBtn onClick={props.onAutoFitSelection} title="Autoajustar largura" label="Ajustar">
-                  <Maximize2 className="h-3 w-3 text-slate-500" strokeWidth={1.75} />
+                  <Maximize2 className="h-3 w-3 text-slate-600" strokeWidth={1.75} />
                 </IconBtn>
               </div>
               <span className="mt-0.5 text-center text-[9.5px] leading-none text-slate-400">
@@ -866,7 +869,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                     label="AutoSoma"
                   />
                   {openMenu === 'autosum' && (
-                    <div className="fixed z-50 mt-1 w-40 rounded-lg border border-sky-200 bg-white py-1 shadow-xl">
+                    <div className="fixed z-50 mt-1 w-40 rounded-lg border border-[#76B900]/60 bg-white py-1 shadow-xl">
                       {(['SOMA', 'MÉDIA', 'CONT.NÚM', 'MÁXIMO', 'MÍNIMO'] as const).map((fn) => (
                         <button
                           key={fn}
@@ -875,7 +878,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                             props.onAutoSum(fn);
                             closeMenus();
                           }}
-                          className="block w-full px-3 py-1.5 text-left text-xs text-slate-700 hover:bg-sky-50"
+                          className="block w-full px-3 py-1.5 text-left text-xs text-[#0A0A0A] hover:bg-[#76B900]/15"
                         >
                           {fn}
                         </button>
@@ -886,7 +889,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
 
                 <div className="grid grid-cols-2 gap-x-1 gap-y-0.5">
                   <IconBtn onClick={props.onFillDown} title="Preencher para baixo" label="Preencher">
-                    <ArrowDownToLine className="h-3 w-3 text-sky-600" strokeWidth={1.75} />
+                    <ArrowDownToLine className="h-3 w-3 text-[#76B900]" strokeWidth={1.75} />
                   </IconBtn>
                   <IconBtn
                     onClick={props.onToggleAutoFilter}
@@ -894,21 +897,21 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                     title="Ativar/Desativar Filtro"
                     label="Filtrar"
                   >
-                    <Filter className="h-3 w-3 text-sky-600" strokeWidth={1.75} />
+                    <Filter className="h-3 w-3 text-[#76B900]" strokeWidth={1.75} />
                   </IconBtn>
                   <IconBtn
                     onClick={() => props.onClear('contents')}
                     title="Limpar conteúdo da seleção"
                     label="Limpar"
                   >
-                    <Eraser className="h-3 w-3 text-slate-500" strokeWidth={1.75} />
+                    <Eraser className="h-3 w-3 text-slate-600" strokeWidth={1.75} />
                   </IconBtn>
                   <IconBtn
                     onClick={props.onOpenFindReplace}
                     title="Localizar e Substituir (Ctrl+F)"
                     label="Localizar"
                   >
-                    <Search className="h-3 w-3 text-sky-600" strokeWidth={1.75} />
+                    <Search className="h-3 w-3 text-[#76B900]" strokeWidth={1.75} />
                   </IconBtn>
                 </div>
               </div>
@@ -997,7 +1000,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                     key={sym}
                     type="button"
                     onClick={() => props.onInsertSymbol(sym)}
-                    className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-900"
+                    className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-[#0A0A0A] hover:border-[#76B900] hover:bg-[#76B900]/15 hover:text-black focus-visible:outline-2 focus-visible:outline-black"
                   >
                     {sym}
                   </button>
@@ -1012,34 +1015,6 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
         {activeTab === 'layout' && (
           <>
             <div className="flex flex-col justify-between border-r border-slate-200 pr-3">
-              <div className="flex items-center gap-1.5">
-                {(
-                  [
-                    { id: 'sky', label: 'Celeste', color: '#0EA5E9' },
-                    { id: 'ocean', label: 'Oceano', color: '#0284C7' },
-                    { id: 'cobalt', label: 'Cobalto', color: '#2563EB' },
-                    { id: 'indigo', label: 'Índigo', color: '#4F46E5' },
-                  ] as const
-                ).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => onChangeThemeAccent(t.id)}
-                    className={`flex flex-col items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
-                      themeAccent === t.id
-                        ? 'border-sky-400 bg-sky-50 text-sky-900'
-                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span className="h-3.5 w-6 rounded" style={{ backgroundColor: t.color }} />
-                    <span>{t.label}</span>
-                  </button>
-                ))}
-              </div>
-              <span className="mt-0.5 text-center text-[10px] text-slate-400">Tema de Cores</span>
-            </div>
-
-            <div className="flex flex-col justify-between border-r border-slate-200 pr-3">
               <div className="flex items-center gap-2">
                 <div className="flex flex-col gap-1">
                   <label className="text-[10px] font-medium text-slate-500">Orientação</label>
@@ -1051,7 +1026,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                         orientation: e.target.value as 'portrait' | 'landscape',
                       })
                     }
-                    className="rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 outline-none"
+                    className="rounded border border-slate-200 px-2 py-1 text-xs text-[#0A0A0A] outline-none focus:border-[#76B900] focus-visible:outline-2 focus-visible:outline-black"
                   >
                     <option value="landscape">Paisagem</option>
                     <option value="portrait">Retrato</option>
@@ -1067,7 +1042,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                         margins: e.target.value as 'normal' | 'narrow' | 'wide',
                       })
                     }
-                    className="rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 outline-none"
+                    className="rounded border border-slate-200 px-2 py-1 text-xs text-[#0A0A0A] outline-none focus:border-[#76B900] focus-visible:outline-2 focus-visible:outline-black"
                   >
                     <option value="normal">Normal</option>
                     <option value="narrow">Estreita</option>
@@ -1336,16 +1311,16 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
                 <button
                   type="button"
                   onClick={() => props.onChangeZoom(100)}
-                  className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+                  className="rounded-lg border border-[#76B900] bg-[#76B900]/15 px-3 py-2 text-xs font-semibold text-black hover:bg-[#76B900]/25 focus-visible:outline-2 focus-visible:outline-black"
                 >
                   100% ({zoom}%)
                 </button>
                 <div className="flex flex-col gap-0.5">
                   <IconBtn onClick={() => props.onChangeZoom(Math.min(150, zoom + 15))} title="Mais zoom" label="Ampliar" >
-                    <Plus className="h-3 w-3 text-sky-600" />
+                    <Plus className="h-3 w-3 text-[#76B900]" />
                   </IconBtn>
                   <IconBtn onClick={() => props.onChangeZoom(Math.max(60, zoom - 15))} title="Menos zoom" label="Reduzir">
-                    <span className="text-xs font-bold text-slate-600">-</span>
+                    <span className="text-xs font-bold text-slate-700">-</span>
                   </IconBtn>
                 </div>
               </div>

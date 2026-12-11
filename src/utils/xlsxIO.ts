@@ -41,6 +41,11 @@ export interface CsvImportOptions {
 }
 
 export const MAX_IMPORT_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
+export const MAX_IMPORT_ROWS = 100_000;
+export const MAX_IMPORT_COLS = 500;
+export const MAX_IMPORT_CELLS = 1_000_000;
+const IMPORT_DIMENSION_LIMIT_ERROR =
+  'A planilha é grande demais para ser importada (limite: 100.000 linhas x 500 colunas).';
 const ALLOWED_IMPORT_EXTENSIONS = new Set(['xlsx', 'xlsm', 'xls', 'csv', 'tsv', 'txt']);
 
 /* ============================================================================
@@ -675,22 +680,41 @@ export function excelEnFormulaToPtBr(formula: string): string {
  * ========================================================================== */
 
 export function sanitizeHyperlink(rawUrl?: string): string | undefined {
-  if (!rawUrl) return undefined;
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return undefined;
-  if (/^(javascript|data|vbscript):/i.test(trimmed)) {
-    return undefined;
+  if (!rawUrl || typeof rawUrl !== 'string') return undefined;
+  const cleaned = rawUrl.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  if (!cleaned) return undefined;
+
+  if (cleaned.startsWith('#')) {
+    return cleaned;
   }
-  return trimmed;
+  if (cleaned.startsWith('/') && !cleaned.startsWith('//')) {
+    return cleaned;
+  }
+
+  const noWhitespace = cleaned.replace(/\s+/g, '');
+  const schemeMatch = noWhitespace.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
+  if (!schemeMatch) {
+    return noWhitespace.startsWith('//') ? undefined : cleaned;
+  }
+
+  const scheme = schemeMatch[1].toLowerCase();
+  if (scheme === 'http' || scheme === 'https' || scheme === 'mailto' || scheme === 'tel') {
+    return cleaned;
+  }
+  return undefined;
 }
 
-function sanitizeSheetName(rawName: string, usedNames: Set<string>): string {
+export function sanitizeSheetNameBase(rawName: string): string {
   let clean = rawName
     .replace(/[\\/?*[\]:]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   if (!clean) clean = 'Planilha';
-  clean = clean.slice(0, 31).trim() || 'Planilha';
+  return clean.slice(0, 31).trim() || 'Planilha';
+}
+
+export function sanitizeSheetName(rawName: string, usedNames: Set<string>): string {
+  const clean = sanitizeSheetNameBase(rawName);
   let candidate = clean;
   let n = 2;
   while (usedNames.has(candidate.toLowerCase())) {
@@ -1910,6 +1934,18 @@ function escapeCsvField(value: string, delimiter: string): string {
   return `"${value.replace(/"/g, '""')}"`;
 }
 
+function protectCsvFormulaInjection(value: string, isNumericValue: boolean): string {
+  if (!value) return value;
+  const first = value[0];
+  if (first === '-' && isNumericValue) {
+    return value;
+  }
+  if (first === '=' || first === '+' || first === '-' || first === '@' || first === '\t') {
+    return `'${value}`;
+  }
+  return value;
+}
+
 export function buildCsvString(
   workbook: Workbook,
   evaluated: Record<string, Record<string, EvaluatedCell>>,
@@ -1942,7 +1978,11 @@ export function buildCsvString(
       }
       const ev = evalMap[k];
       const text = ev?.formatted ?? cell.raw;
-      rowVals.push(escapeCsvField(text, delimiter));
+      const isLegitNegativeNumber =
+        typeof ev?.value === 'number' ||
+        /^-\d+(?:\.\d{3})*(?:[.,]\d+)?%?$/.test(text.trim());
+      const safeText = protectCsvFormulaInjection(text, isLegitNegativeNumber);
+      rowVals.push(escapeCsvField(safeText, delimiter));
     }
     lines.push(rowVals.join(delimiter));
   }
@@ -2095,6 +2135,26 @@ function importCsvBytesToWorkbook(
   const rows = parseCsvRows(text, delimiter);
   if (rows.length === 0) {
     throw new Error('O arquivo CSV está vazio.');
+  }
+  if (rows.length > MAX_IMPORT_ROWS) {
+    throw new Error(IMPORT_DIMENSION_LIMIT_ERROR);
+  }
+
+  let totalFilledCells = 0;
+  let maxColCount = 0;
+  for (const cols of rows) {
+    if (cols.length > maxColCount) maxColCount = cols.length;
+    if (maxColCount > MAX_IMPORT_COLS) {
+      throw new Error(IMPORT_DIMENSION_LIMIT_ERROR);
+    }
+    for (const rawVal of cols) {
+      if (rawVal !== '') {
+        totalFilledCells++;
+        if (totalFilledCells > MAX_IMPORT_CELLS) {
+          throw new Error(IMPORT_DIMENSION_LIMIT_ERROR);
+        }
+      }
+    }
   }
 
   const cells: Record<string, CellData> = {};
@@ -2453,13 +2513,37 @@ export function importBufferToWorkbook(
     // Non-OOXML container (e.g. legacy .xls BIFF8): proceed gracefully with SheetJS base data
   }
 
-  let importedPageSetup: PageSetup = { orientation: 'landscape', margins: 'normal' };
-
-  const sheets: Sheet[] = wb.SheetNames.map((name, idx) => {
+  let totalFilledCells = 0;
+  const decodedSheetMeta = wb.SheetNames.map((name) => {
     const ws = wb.Sheets[name] || {};
     const ref = ws['!ref'] || 'A1';
     const range = xlsxLib.utils.decode_range(ref);
+    const sheetRows = range.e.r - range.s.r + 1;
+    const sheetCols = range.e.c - range.s.c + 1;
+    if (
+      range.e.r >= MAX_IMPORT_ROWS ||
+      range.e.c >= MAX_IMPORT_COLS ||
+      sheetRows > MAX_IMPORT_ROWS ||
+      sheetCols > MAX_IMPORT_COLS
+    ) {
+      throw new Error(IMPORT_DIMENSION_LIMIT_ERROR);
+    }
 
+    let sheetCellCount = 0;
+    for (const key of Object.keys(ws)) {
+      if (!key.startsWith('!')) sheetCellCount++;
+    }
+    totalFilledCells += sheetCellCount;
+    if (totalFilledCells > MAX_IMPORT_CELLS) {
+      throw new Error(IMPORT_DIMENSION_LIMIT_ERROR);
+    }
+
+    return { name, ws, range };
+  });
+
+  let importedPageSetup: PageSetup = { orientation: 'landscape', margins: 'normal' };
+
+  const sheets: Sheet[] = decodedSheetMeta.map(({ name, ws, range }, idx) => {
     let extras: ParsedSheetExtras = {
       showGridlines: true,
       freezePane: { rows: 0, cols: 0 },
@@ -2485,78 +2569,78 @@ export function importBufferToWorkbook(
 
     const cells: Record<string, CellData> = {};
 
-    for (let r = range.s.r; r <= range.e.r; r++) {
-      for (let c = range.s.c; c <= range.e.c; c++) {
-        const addr = xlsxLib.utils.encode_cell({ r, c });
-        const cell = ws[addr] as XLSX.CellObject | undefined;
-        if (!cell) continue;
+    for (const addr of Object.keys(ws)) {
+      if (addr.startsWith('!') || !/^[A-Z]+\d+$/.test(addr)) continue;
+      const { r, c } = xlsxLib.utils.decode_cell(addr);
+      if (r < range.s.r || r > range.e.r || c < range.s.c || c > range.e.c) continue;
+      const cell = ws[addr] as XLSX.CellObject | undefined;
+      if (!cell) continue;
 
-        // Style from XML cellXfs, with SheetJS cell.s & cell.z fallback
-        let style: CellStyle | undefined;
-        const xfIdx = extras.cellStyleIndices[addr];
-        if (xfIdx !== undefined && parsedStyles.cellXfs[xfIdx]) {
-          style = structuredClone(parsedStyles.cellXfs[xfIdx]);
-        } else if (cell.s || cell.z) {
-          style = {};
-          if (cell.s?.fgColor?.rgb && cell.s.fgColor.rgb !== '00000000') {
-            const hex = cell.s.fgColor.rgb.length === 8 ? cell.s.fgColor.rgb.slice(2) : cell.s.fgColor.rgb;
-            if (/^[0-9A-Fa-f]{6}$/.test(hex)) style.backgroundColor = `#${hex.toUpperCase()}`;
-          }
-          if (cell.z) {
-            const nf = excelNumFmtToStyle(cell.z);
-            if (nf.numberFormat) style.numberFormat = nf.numberFormat;
-            if (nf.decimals !== undefined) style.decimals = nf.decimals;
-          }
-          if (Object.keys(style).length === 0) style = undefined;
+      // Style from XML cellXfs, with SheetJS cell.s & cell.z fallback
+      let style: CellStyle | undefined;
+      const xfIdx = extras.cellStyleIndices[addr];
+      if (xfIdx !== undefined && parsedStyles.cellXfs[xfIdx]) {
+        style = structuredClone(parsedStyles.cellXfs[xfIdx]);
+      } else if (cell.s || cell.z) {
+        style = {};
+        if (cell.s?.fgColor?.rgb && cell.s.fgColor.rgb !== '00000000') {
+          const hex = cell.s.fgColor.rgb.length === 8 ? cell.s.fgColor.rgb.slice(2) : cell.s.fgColor.rgb;
+          if (/^[0-9A-Fa-f]{6}$/.test(hex)) style.backgroundColor = `#${hex.toUpperCase()}`;
         }
-
-        // Number format fallback from cell.z if not set from xf
-        if (cell.z && (!style || !style.numberFormat)) {
+        if (cell.z) {
           const nf = excelNumFmtToStyle(cell.z);
-          if (nf.numberFormat) {
-            style = style || {};
-            style.numberFormat = nf.numberFormat;
-            if (nf.decimals !== undefined && style.decimals === undefined) {
-              style.decimals = nf.decimals;
-            }
+          if (nf.numberFormat) style.numberFormat = nf.numberFormat;
+          if (nf.decimals !== undefined) style.decimals = nf.decimals;
+        }
+        if (Object.keys(style).length === 0) style = undefined;
+      }
+
+      // Number format fallback from cell.z if not set from xf
+      if (cell.z && (!style || !style.numberFormat)) {
+        const nf = excelNumFmtToStyle(cell.z);
+        if (nf.numberFormat) {
+          style = style || {};
+          style.numberFormat = nf.numberFormat;
+          if (nf.decimals !== undefined && style.decimals === undefined) {
+            style.decimals = nf.decimals;
           }
         }
+      }
 
-        // Determine raw cell value / formula
-        let raw = '';
-        if (cell.f) {
-          raw = excelEnFormulaToPtBr(cell.f);
-        } else if (cell.t === 'e') {
-          raw = excelErrorToPtBr(String(cell.w || cell.v || '#VALOR!'));
-        } else if (cell.t === 'b') {
-          raw = cell.v ? 'VERDADEIRO' : 'FALSO';
-        } else if (
-          style?.numberFormat === 'date' &&
-          typeof cell.v === 'number' &&
-          isFinite(cell.v)
-        ) {
-          raw = excelSerialToPtBrDate(cell.v);
-        } else if (cell.v !== undefined && cell.v !== null) {
-          raw = String(cell.v);
-        }
+      // Determine raw cell value / formula
+      let raw = '';
+      if (cell.f) {
+        raw = excelEnFormulaToPtBr(cell.f);
+      } else if (cell.t === 'e') {
+        raw = excelErrorToPtBr(String(cell.w || cell.v || '#VALOR!'));
+      } else if (cell.t === 'b') {
+        raw = cell.v ? 'VERDADEIRO' : 'FALSO';
+      } else if (
+        style?.numberFormat === 'date' &&
+        typeof cell.v === 'number' &&
+        isFinite(cell.v)
+      ) {
+        raw = excelSerialToPtBrDate(cell.v);
+      } else if (cell.v !== undefined && cell.v !== null) {
+        raw = String(cell.v);
+      }
 
-        const hyperlink = sanitizeHyperlink(cell.l?.Target);
-        const comment =
-          cell.c && cell.c.length > 0
-            ? cell.c
-                .map((cm) => cm.t)
-                .filter(Boolean)
-                .join('\n')
-            : undefined;
+      const hyperlink = sanitizeHyperlink(cell.l?.Target);
+      const comment =
+        cell.c && cell.c.length > 0
+          ? cell.c
+              .map((cm) => cm.t)
+              .filter(Boolean)
+              .join('\n')
+          : undefined;
 
-        if (raw !== '' || style || hyperlink || comment) {
-          cells[cellKey(r, c)] = {
-            raw,
-            ...(style && Object.keys(style).length > 0 ? { style } : {}),
-            ...(hyperlink ? { hyperlink } : {}),
-            ...(comment ? { comment } : {}),
-          };
-        }
+      if (raw !== '' || style || hyperlink || comment) {
+        cells[cellKey(r, c)] = {
+          raw,
+          ...(style && Object.keys(style).length > 0 ? { style } : {}),
+          ...(hyperlink ? { hyperlink } : {}),
+          ...(comment ? { comment } : {}),
+        };
       }
     }
 

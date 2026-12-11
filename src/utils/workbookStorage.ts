@@ -226,15 +226,21 @@ export function loadLocalStorageWorkbookSync(): {
   }
 }
 
+export const MAX_LOCAL_STORAGE_MIRROR_BYTES = 2 * 1024 * 1024;
+
 export function writeLocalStorageMirror(
   workbook: Workbook,
   updatedAt: number
-): { ok: boolean; error?: string } {
+): { ok: boolean; skipped?: boolean; error?: string } {
   try {
     if (typeof localStorage === 'undefined') {
       return { ok: false, error: 'localStorage indisponível.' };
     }
-    localStorage.setItem(LEGACY_LOCAL_STORAGE_KEY, JSON.stringify(workbook));
+    const serialized = JSON.stringify(workbook);
+    if (serialized.length > MAX_LOCAL_STORAGE_MIRROR_BYTES) {
+      return { ok: false, skipped: true };
+    }
+    localStorage.setItem(LEGACY_LOCAL_STORAGE_KEY, serialized);
     localStorage.setItem(LEGACY_LOCAL_META_KEY, JSON.stringify({ updatedAt }));
     return { ok: true };
   } catch (err) {

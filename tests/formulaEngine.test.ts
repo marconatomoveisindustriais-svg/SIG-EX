@@ -336,3 +336,18 @@ test('Regressão: template Controle de Estoque calcula sem erros', () => {
     }
   }
 });
+
+test('Cadeia profunda de 20.000 células dependentes calcula sem estourar a pilha', () => {
+  const cells: Record<string, string> = {};
+  // Inserção em ordem reversa garante que a avaliação natural dependa do pré-passo iterativo
+  for (let row = 19999; row >= 1; row--) {
+    cells[cellKey(row, 0)] = `=A${row}+1`;
+  }
+  cells[cellKey(0, 0)] = '1';
+
+  const wb = makeWb(cells);
+  const ev = evaluateWorkbook(wb).s1;
+  assert.equal(ev[cellKey(0, 0)].value, 1);
+  assert.equal(ev[cellKey(19999, 0)].value, 20000);
+  assert.equal(ev[cellKey(19999, 0)].error, undefined);
+});

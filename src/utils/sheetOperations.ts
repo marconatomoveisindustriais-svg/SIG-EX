@@ -12,6 +12,7 @@ import {
   Workbook,
 } from '../types/spreadsheet';
 import {
+  adjustFormulaReferences,
   cellKey,
   colIndexToLetter,
   coordsToAddress,
@@ -1234,4 +1235,78 @@ export function refreshPivotSheetInWorkbook(
   };
 
   return { workbook: nextWorkbook, refreshed: true };
+}
+
+export function sortSheetColumn(
+  sheet: Sheet,
+  evaluatedMap: Record<string, EvaluatedCell>,
+  sortCol: number,
+  dir: 'asc' | 'desc'
+): Sheet {
+  if (sortCol < 0) return sheet;
+  const startRow = sheet.autoFilter?.enabled ? sheet.autoFilter.headerRow + 1 : 1;
+  const rowIndices: number[] = [];
+  let maxCol = 0;
+
+  for (const k of Object.keys(sheet.cells)) {
+    const { row, col } = parseCellKey(k);
+    if (col > maxCol) maxCol = col;
+    if (row >= startRow && sheet.cells[k]?.raw && !rowIndices.includes(row)) {
+      const firstCell = (sheet.cells[cellKey(row, 0)]?.raw || '').toUpperCase();
+      if (firstCell === 'TOTAL' || firstCell === 'TOTAL GERAL') continue;
+      rowIndices.push(row);
+    }
+  }
+  if (rowIndices.length < 2) return sheet;
+
+  rowIndices.sort((a, b) => a - b);
+  const minR = rowIndices[0];
+  const maxR = rowIndices[rowIndices.length - 1];
+
+  const rowSnapshots: Array<{
+    origRow: number;
+    rowCells: Record<number, CellData>;
+    sortVal: string | number;
+  }> = [];
+  for (let r = minR; r <= maxR; r++) {
+    const rowCells: Record<number, CellData> = {};
+    for (let c = 0; c <= maxCol; c++) {
+      const cell = sheet.cells[cellKey(r, c)];
+      if (cell) rowCells[c] = cell;
+    }
+    const ev = evaluatedMap[cellKey(r, sortCol)];
+    const rawFallback = sheet.cells[cellKey(r, sortCol)]?.raw ?? '';
+    const val = typeof ev?.value === 'number' ? ev.value : ev?.formatted ?? rawFallback;
+    rowSnapshots.push({ origRow: r, rowCells, sortVal: val });
+  }
+
+  rowSnapshots.sort((a, b) => {
+    let cmp = 0;
+    if (typeof a.sortVal === 'number' && typeof b.sortVal === 'number') {
+      cmp = a.sortVal - b.sortVal;
+    } else {
+      cmp = String(a.sortVal).localeCompare(String(b.sortVal), 'pt-BR');
+    }
+    return dir === 'asc' ? cmp : -cmp;
+  });
+
+  const nextCells = { ...sheet.cells };
+  for (let r = minR; r <= maxR; r++) {
+    for (let c = 0; c <= maxCol; c++) {
+      delete nextCells[cellKey(r, c)];
+    }
+  }
+  rowSnapshots.forEach((snap, idx) => {
+    const targetRow = minR + idx;
+    const delta = targetRow - snap.origRow;
+    for (const [cStr, cell] of Object.entries(snap.rowCells)) {
+      const c = Number(cStr);
+      const shiftedRaw = cell.raw.startsWith('=')
+        ? adjustFormulaReferences(cell.raw, delta, 0)
+        : cell.raw;
+      nextCells[cellKey(targetRow, c)] = { ...cell, raw: shiftedRaw };
+    }
+  });
+
+  return { ...sheet, cells: nextCells };
 }

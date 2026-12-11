@@ -6,6 +6,7 @@ import {
   type Content,
   type FunctionDeclaration,
   GoogleGenAI,
+  type Part,
   ThinkingLevel,
   Type,
 } from '@google/genai';
@@ -14,6 +15,29 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
+
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 20;
+const rateLimitStore = new Map<string, { count: number; windowStart: number }>();
+
+function checkAiRateLimit(ip: string, now = Date.now()): boolean {
+  for (const [key, entry] of rateLimitStore.entries()) {
+    if (now - entry.windowStart >= RATE_LIMIT_WINDOW_MS) {
+      rateLimitStore.delete(key);
+    }
+  }
+  const current = rateLimitStore.get(ip);
+  if (!current || now - current.windowStart >= RATE_LIMIT_WINDOW_MS) {
+    rateLimitStore.set(ip, { count: 1, windowStart: now });
+    return true;
+  }
+  if (current.count >= RATE_LIMIT_MAX_REQUESTS) {
+    return false;
+  }
+  current.count += 1;
+  return true;
+}
 
 interface AgentHistoryItem {
   role: 'user' | 'assistant';
@@ -29,48 +53,44 @@ interface SheetContextPayload {
   otherSheetsSummary: string;
 }
 
+type AgentChartAction = {
+  title: string;
+  chartType: string;
+  labelRange: string;
+  dataRange: string;
+};
+
+type AgentConditionalAction = {
+  range: string;
+  ruleType: string;
+  value: string;
+  preset: string;
+};
+
+type AgentCellPatchAction = {
+  cell: string;
+  value: string;
+  bold?: boolean;
+  numberFormat?: string;
+  backgroundColor?: string;
+  textColor?: string;
+};
+
+type AgentCreateSheetAction = {
+  name: string;
+  cells: AgentCellPatchAction[];
+  chart?: AgentChartAction;
+};
+
 interface CollectedActions {
-  setCells: Array<{
-    cell: string;
-    value: string;
-    bold?: boolean;
-    numberFormat?: string;
-    backgroundColor?: string;
-    textColor?: string;
-  }>;
-  createChart?: {
-    title: string;
-    chartType: string;
-    labelRange: string;
-    dataRange: string;
-  };
-  addConditionalRule?: {
-    range: string;
-    ruleType: string;
-    value: string;
-    preset: string;
-  };
+  setCells: AgentCellPatchAction[];
+  createCharts: AgentChartAction[];
+  conditionalRules: AgentConditionalAction[];
   sortColumn?: {
     column: string;
     direction: 'asc' | 'desc';
   };
-  createSheet?: {
-    name: string;
-    cells: Array<{
-      cell: string;
-      value: string;
-      bold?: boolean;
-      numberFormat?: string;
-      backgroundColor?: string;
-      textColor?: string;
-    }>;
-    chart?: {
-      title: string;
-      chartType: string;
-      labelRange: string;
-      dataRange: string;
-    };
-  };
+  createSheets: AgentCreateSheetAction[];
   selectRange?: string;
 }
 
@@ -258,16 +278,70 @@ async function createServer() {
 
   app.post('/api/ai-agent', async (req, res) => {
     try {
+      const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+      if (!checkAiRateLimit(clientIp)) {
+        res.status(429).json({ error: 'Muitas solicitações. Aguarde um instante.' });
+        return;
+      }
+
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({ error: 'O Agente IA não está configurado no servidor.' });
+        return;
+      }
+
+      if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+        res.status(400).json({ error: 'Corpo da requisição inválido.' });
+        return;
+      }
+
       const { message, history = [], sheetContext } = req.body as {
-        message: string;
-        history?: AgentHistoryItem[];
-        sheetContext: SheetContextPayload;
+        message?: unknown;
+        history?: unknown;
+        sheetContext?: unknown;
       };
 
-      if (!message || typeof message !== 'string') {
+      if (typeof message !== 'string' || message.trim().length === 0) {
         res.status(400).json({ error: 'Mensagem inválida.' });
         return;
       }
+      if (message.length > 16000) {
+        res.status(400).json({ error: 'Mensagem excede o tamanho máximo permitido.' });
+        return;
+      }
+
+      if (!sheetContext || typeof sheetContext !== 'object' || Array.isArray(sheetContext)) {
+        res.status(400).json({ error: 'Contexto da planilha inválido.' });
+        return;
+      }
+
+      if (history !== undefined && !Array.isArray(history)) {
+        res.status(400).json({ error: 'Histórico inválido.' });
+        return;
+      }
+
+      const rawContext = sheetContext as Partial<SheetContextPayload>;
+      const safeContext: SheetContextPayload = {
+        workbookTitle: String(rawContext.workbookTitle ?? 'Planilha.xlsx').slice(0, 200),
+        activeSheetName: String(rawContext.activeSheetName ?? 'Plan1').slice(0, 100),
+        activeCell: String(rawContext.activeCell ?? 'A1').slice(0, 32),
+        selection: String(rawContext.selection ?? 'A1').slice(0, 64),
+        tableMarkdown: String(rawContext.tableMarkdown ?? ''),
+        otherSheetsSummary: String(rawContext.otherSheetsSummary ?? ''),
+      };
+
+      const safeHistory: AgentHistoryItem[] = Array.isArray(history)
+        ? history
+            .filter(
+              (item): item is AgentHistoryItem =>
+                Boolean(item) &&
+                typeof item === 'object' &&
+                (item as AgentHistoryItem).text !== undefined &&
+                typeof (item as AgentHistoryItem).text === 'string' &&
+                ((item as AgentHistoryItem).role === 'user' ||
+                  (item as AgentHistoryItem).role === 'assistant')
+            )
+            .slice(-8)
+        : [];
 
       const ai = getGeminiClient();
 
@@ -288,16 +362,16 @@ REGRAS CRÍTICAS:
    - Preencha todas as linhas de dados (M2..M15, etc.) com a fórmula correspondente e adicione o total na linha de totais se existir.
 5. Para perguntas apenas analíticas, responda diretamente com os números reais calculados a partir dos dados da tabela, de forma clara, objetiva e amigável em português.`;
 
-      const contextBlock = `Arquivo: ${sheetContext.workbookTitle}
-Aba ativa: "${sheetContext.activeSheetName}" | Célula ativa: ${sheetContext.activeCell} | Seleção atual: ${sheetContext.selection}
+      const contextBlock = `Arquivo: ${safeContext.workbookTitle}
+Aba ativa: "${safeContext.activeSheetName}" | Célula ativa: ${safeContext.activeCell} | Seleção atual: ${safeContext.selection}
 
-DADOS DA ABA ATIVA (${sheetContext.activeSheetName}):
-${sheetContext.tableMarkdown || '(Planilha vazia)'}
+DADOS DA ABA ATIVA (${safeContext.activeSheetName}):
+${safeContext.tableMarkdown || '(Planilha vazia)'}
 
-${sheetContext.otherSheetsSummary ? `OUTRAS ABAS DO ARQUIVO:\n${sheetContext.otherSheetsSummary}` : ''}`;
+${safeContext.otherSheetsSummary ? `OUTRAS ABAS DO ARQUIVO:\n${safeContext.otherSheetsSummary}` : ''}`;
 
       const contents: Content[] = [];
-      for (const h of history.slice(-8)) {
+      for (const h of safeHistory) {
         contents.push({
           role: h.role === 'user' ? 'user' : 'model',
           parts: [{ text: h.text }],
@@ -308,14 +382,19 @@ ${sheetContext.otherSheetsSummary ? `OUTRAS ABAS DO ARQUIVO:\n${sheetContext.oth
         parts: [{ text: `${contextBlock}\n\nSolicitação do usuário:\n${message}` }],
       });
 
-      const collected: CollectedActions = { setCells: [] };
+      const collected: CollectedActions = {
+        setCells: [],
+        createCharts: [],
+        conditionalRules: [],
+        createSheets: [],
+      };
       let finalReply = '';
       const executedDescriptions: string[] = [];
 
-      // Single fast turn (only does a 2nd turn if Gemini emitted function calls with zero text)
+      // Single fast turn (does a 2nd turn if Gemini emitted function calls with zero text)
       for (let round = 0; round < 2; round++) {
         const response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
+          model: GEMINI_MODEL,
           contents,
           config: {
             systemInstruction,
@@ -328,7 +407,7 @@ ${sheetContext.otherSheetsSummary ? `OUTRAS ABAS DO ARQUIVO:\n${sheetContext.oth
         const candidateContent = response.candidates?.[0]?.content;
         const textOut = (response.text || '').trim();
         if (textOut) {
-          finalReply = textOut;
+          finalReply = finalReply ? `${finalReply}\n${textOut}` : textOut;
         }
 
         if (!calls || calls.length === 0) {
@@ -339,31 +418,33 @@ ${sheetContext.otherSheetsSummary ? `OUTRAS ABAS DO ARQUIVO:\n${sheetContext.oth
           contents.push(candidateContent);
         }
 
-        const fnResponseParts = [];
+        const fnResponseParts: Part[] = [];
         for (const call of calls) {
           const args = (call.args || {}) as Record<string, unknown>;
           let execResult = 'OK';
 
           if (call.name === 'set_cells' && Array.isArray(args.cells)) {
-            const list = args.cells as CollectedActions['setCells'];
+            const list = args.cells as AgentCellPatchAction[];
             collected.setCells.push(...list);
             execResult = `${list.length} célula(s) atualizada(s) na planilha.`;
           } else if (call.name === 'create_chart') {
-            collected.createChart = {
+            const chartAction: AgentChartAction = {
               title: String(args.title || 'Gráfico'),
               chartType: String(args.chartType || 'column'),
               labelRange: String(args.labelRange || ''),
               dataRange: String(args.dataRange || ''),
             };
-            execResult = `Gráfico "${collected.createChart.title}" criado (${collected.createChart.labelRange} vs ${collected.createChart.dataRange}).`;
+            collected.createCharts.push(chartAction);
+            execResult = `Gráfico "${chartAction.title}" criado (${chartAction.labelRange} vs ${chartAction.dataRange}).`;
           } else if (call.name === 'add_conditional_rule') {
-            collected.addConditionalRule = {
+            const ruleAction: AgentConditionalAction = {
               range: String(args.range || ''),
               ruleType: String(args.ruleType || 'greaterThan'),
               value: String(args.value || ''),
               preset: String(args.preset || 'sky'),
             };
-            execResult = `Formatação condicional aplicada em ${collected.addConditionalRule.range}.`;
+            collected.conditionalRules.push(ruleAction);
+            execResult = `Formatação condicional aplicada em ${ruleAction.range}.`;
           } else if (call.name === 'sort_column') {
             collected.sortColumn = {
               column: String(args.column || 'A'),
@@ -371,12 +452,13 @@ ${sheetContext.otherSheetsSummary ? `OUTRAS ABAS DO ARQUIVO:\n${sheetContext.oth
             };
             execResult = `Coluna ${collected.sortColumn.column} classificada (${collected.sortColumn.direction}).`;
           } else if (call.name === 'create_sheet') {
-            collected.createSheet = {
+            const sheetAction: AgentCreateSheetAction = {
               name: String(args.name || 'Resumo IA'),
-              cells: Array.isArray(args.cells) ? (args.cells as CollectedActions['setCells']) : [],
-              chart: args.chart as NonNullable<CollectedActions['createSheet']>['chart'],
+              cells: Array.isArray(args.cells) ? (args.cells as AgentCellPatchAction[]) : [],
+              chart: args.chart as AgentChartAction | undefined,
             };
-            execResult = `Nova aba "${collected.createSheet.name}" criada com ${collected.createSheet.cells.length} células.`;
+            collected.createSheets.push(sheetAction);
+            execResult = `Nova aba "${sheetAction.name}" criada com ${sheetAction.cells.length} células.`;
           } else if (call.name === 'select_range') {
             collected.selectRange = String(args.range || '');
             execResult = `Intervalo ${collected.selectRange} selecionado.`;
@@ -413,16 +495,16 @@ ${sheetContext.otherSheetsSummary ? `OUTRAS ABAS DO ARQUIVO:\n${sheetContext.oth
       res.json({
         reply: finalReply,
         setCells: collected.setCells.length > 0 ? collected.setCells : undefined,
-        createChart: collected.createChart,
-        addConditionalRule: collected.addConditionalRule,
+        createCharts: collected.createCharts.length > 0 ? collected.createCharts : undefined,
+        conditionalRules:
+          collected.conditionalRules.length > 0 ? collected.conditionalRules : undefined,
         sortColumn: collected.sortColumn,
-        createSheet: collected.createSheet,
+        createSheets: collected.createSheets.length > 0 ? collected.createSheets : undefined,
         selectRange: collected.selectRange,
       });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Erro ao consultar o Agente Gemini.';
       console.error('AI Agent Error:', err);
-      res.status(500).json({ error: msg });
+      res.status(500).json({ error: 'Erro interno ao consultar o Agente Gemini.' });
     }
   });
 

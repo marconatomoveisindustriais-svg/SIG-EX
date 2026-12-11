@@ -317,6 +317,111 @@ test('5. Upload validation & hyperlink sanitization', () => {
   );
 
   assert.equal(sanitizeHyperlink('javascript:alert(1)'), undefined);
+  assert.equal(sanitizeHyperlink('java\tscript:alert(1)'), undefined);
+  assert.equal(sanitizeHyperlink('  j\na\rv a\tscript:alert(1)'), undefined);
+  assert.equal(sanitizeHyperlink('vbscript:msgbox(1)'), undefined);
   assert.equal(sanitizeHyperlink('data:text/html,<script>'), undefined);
+  assert.equal(sanitizeHyperlink('file:///etc/passwd'), undefined);
   assert.equal(sanitizeHyperlink('https://ecxell.app/docs'), 'https://ecxell.app/docs');
+  assert.equal(sanitizeHyperlink('http://localhost:3000'), 'http://localhost:3000');
+  assert.equal(sanitizeHyperlink('mailto:contato@empresa.com'), 'mailto:contato@empresa.com');
+  assert.equal(sanitizeHyperlink('tel:+5511999999999'), 'tel:+5511999999999');
+  assert.equal(sanitizeHyperlink('/relatorio'), '/relatorio');
+  assert.equal(sanitizeHyperlink('#sec1'), '#sec1');
+});
+
+test('6. Import dimension limits (XLSX and CSV > 100.000 rows or > 500 cols)', () => {
+  const xlsxLib: typeof XLSX = (XLSX as unknown as { CFB?: typeof XLSX.CFB }).CFB
+    ? XLSX
+    : (XLSX as unknown as { default?: typeof XLSX }).default || XLSX;
+
+  const wbTooTall = xlsxLib.utils.book_new();
+  const wsTall: XLSX.WorkSheet = {
+    A1: { t: 's', v: 'OK' },
+    A100001: { t: 's', v: 'Excesso' },
+    '!ref': 'A1:A100001',
+  };
+  xlsxLib.utils.book_append_sheet(wbTooTall, wsTall, 'Plan1');
+  const bufTall = xlsxLib.write(wbTooTall, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  assert.throws(
+    () => importBufferToWorkbook(bufTall, 'tall.xlsx'),
+    /grande demais/i
+  );
+
+  const wbTooWide = xlsxLib.utils.book_new();
+  const wsWide: XLSX.WorkSheet = {
+    A1: { t: 's', v: 'OK' },
+    SG1: { t: 's', v: 'Col501' }, // col 501 (0-based 500)
+    '!ref': 'A1:SG1',
+  };
+  xlsxLib.utils.book_append_sheet(wbTooWide, wsWide, 'Plan1');
+  const bufWide = xlsxLib.write(wbTooWide, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+  assert.throws(
+    () => importBufferToWorkbook(bufWide, 'wide.xlsx'),
+    /grande demais/i
+  );
+
+  const csvTooManyCols = Array.from({ length: 501 }, (_, i) => `C${i}`).join(';');
+  assert.throws(
+    () => importBufferToWorkbook(new TextEncoder().encode(csvTooManyCols), 'wide.csv'),
+    /grande demais/i
+  );
+
+  const csvTooManyRows = Array.from({ length: 100_001 }, () => '1').join('\n');
+  assert.throws(
+    () => importBufferToWorkbook(new TextEncoder().encode(csvTooManyRows), 'tall.csv'),
+    /grande demais/i
+  );
+});
+
+test('7. CSV formula injection protection preserves legitimate negative numbers', () => {
+  const wb: Workbook = {
+    id: 'wb-csv-sec',
+    title: 'Sec.xlsx',
+    activeSheetId: 's1',
+    themeAccent: 'sky',
+    pageSetup: { orientation: 'landscape', margins: 'normal' },
+    sheets: [
+      {
+        id: 's1',
+        name: 'Dados',
+        rowCount: 10,
+        colCount: 10,
+        cells: {
+          [cellKey(0, 0)]: { raw: '=1+1' },
+          [cellKey(0, 1)]: { raw: '+cmd|calc' },
+          [cellKey(0, 2)]: { raw: '-cmd|calc' },
+          [cellKey(0, 3)]: { raw: '@SUM(1;1)' },
+          [cellKey(0, 4)]: { raw: '\t=2+2' },
+          [cellKey(0, 5)]: { raw: '-123.45' },
+          [cellKey(0, 6)]: { raw: '=-10*2' },
+        },
+        colWidths: {},
+        rowHeights: {},
+        hiddenRows: [],
+        hiddenCols: [],
+        merges: [],
+        conditionalRules: [],
+        charts: [],
+        freezePane: { rows: 0, cols: 0 },
+        showGridlines: true,
+        showHeaders: true,
+        protected: false,
+      },
+    ],
+  };
+
+  const ev = evaluateWorkbook(wb);
+  // Simulate evaluated formatted formula string starting with '='
+  ev.s1[cellKey(0, 0)] = { value: '=1+1', formatted: '=1+1', isFormula: false };
+  const csv = buildCsvString(wb, ev, { delimiter: ';', includeBom: false });
+  const rows = parseCsvRows(csv, ';');
+
+  assert.equal(rows[0][0], "'=1+1");
+  assert.equal(rows[0][1], "'+cmd|calc");
+  assert.equal(rows[0][2], "'-cmd|calc");
+  assert.equal(rows[0][3], "'@SUM(1;1)");
+  assert.equal(rows[0][4], "'\t=2+2");
+  assert.equal(rows[0][5], '-123,45');
+  assert.equal(rows[0][6], '-20');
 });

@@ -12,46 +12,21 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { ChartType, NumberFormatType } from '../types/spreadsheet';
+import {
+  AIAgentResponse,
+  AICellPatch,
+  AIChartSpec,
+  AIConditionalSpec,
+  AICreateSheetSpec,
+} from '../utils/agentActions';
 
-export interface AICellPatch {
-  cell: string;
-  value: string;
-  bold?: boolean;
-  numberFormat?: NumberFormatType;
-  backgroundColor?: string;
-  textColor?: string;
-}
-
-export interface AIChartSpec {
-  title: string;
-  chartType: ChartType;
-  labelRange: string;
-  dataRange: string;
-}
-
-export interface AIConditionalSpec {
-  range: string;
-  ruleType: 'greaterThan' | 'lessThan' | 'equal' | 'contains' | 'duplicate';
-  value: string;
-  preset: 'sky' | 'mint' | 'amber' | 'rose';
-}
-
-export interface AICreateSheetSpec {
-  name: string;
-  cells: AICellPatch[];
-  chart?: AIChartSpec;
-}
-
-export interface AIAgentResponse {
-  reply: string;
-  setCells?: AICellPatch[];
-  createChart?: AIChartSpec;
-  addConditionalRule?: AIConditionalSpec;
-  sortColumn?: { column: string; direction: 'asc' | 'desc' };
-  createSheet?: AICreateSheetSpec;
-  selectRange?: string;
-}
+export type {
+  AIAgentResponse,
+  AICellPatch,
+  AIChartSpec,
+  AIConditionalSpec,
+  AICreateSheetSpec,
+};
 
 export interface ChatMessage {
   id: string;
@@ -171,7 +146,13 @@ export const AIAgentPanel: React.FC<AIAgentPanelProps> = ({
       const sheetContext = buildSheetContext();
       const historyPayload = messages
         .filter((m) => !m.error && m.id !== 'welcome')
-        .map((m) => ({ role: m.role, text: m.text }));
+        .map((m) => ({
+          role: m.role,
+          text:
+            m.role === 'assistant' && m.appliedSummary && m.appliedSummary.length > 0
+              ? `${m.text}\n[Ações executadas: ${m.appliedSummary.join('; ')}]`
+              : m.text,
+        }));
 
       const res = await fetch('/api/ai-agent', {
         method: 'POST',

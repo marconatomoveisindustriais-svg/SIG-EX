@@ -204,3 +204,40 @@ test('ETAPA 5.4: Backup e restauracao JSON com validacao estrutural e sanitizaca
     /não reconhecido/i
   );
 });
+
+test('ETAPA 5.5: Workbook maior que 2 MB pula espelho no localStorage sem erro ou aviso', async () => {
+  const cleanup = installMockLocalStorage(false);
+  try {
+    const wb = createInventoryWorkbook();
+    // Preenche uma célula grande (> 2 MB) para ultrapassar MAX_LOCAL_STORAGE_MIRROR_BYTES
+    wb.sheets[0].cells[cellKey(50, 0)] = { raw: 'X'.repeat(2_200_000) };
+
+    let idbSaved = false;
+    const idbAdapter: StorageBackendAdapter = {
+      kind: 'indexeddb',
+      async getActiveWorkbook() {
+        return null;
+      },
+      async saveActiveWorkbook() {
+        idbSaved = true;
+      },
+      async listVersions() {
+        return [];
+      },
+      async putVersion() {},
+      async deleteVersion() {},
+      async clearVersions() {},
+    };
+
+    const repo = new WorkbookRepository(idbAdapter);
+    const res = await repo.saveWorkbook(wb);
+    assert.equal(idbSaved, true);
+    assert.equal(res.ok, true);
+    assert.equal(res.backend, 'indexeddb');
+    assert.equal(res.warning, undefined);
+    assert.equal(res.error, undefined);
+    assert.equal(globalThis.localStorage.getItem(LEGACY_LOCAL_STORAGE_KEY), null);
+  } finally {
+    cleanup();
+  }
+});

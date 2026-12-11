@@ -25,8 +25,6 @@ import {
 } from './data/templates';
 import { evaluateWorkbook } from './engine/formulaEngine';
 import {
-  CellData,
-  CellMap,
   CellStyle,
   ChartConfig,
   ChartType,
@@ -38,16 +36,15 @@ import {
   Sheet,
   Workbook,
 } from './types/spreadsheet';
+import { applyAgentActions } from './utils/agentActions';
+import { buildSheetContext } from './utils/agentContext';
 import {
-  addressToCoords,
   adjustFormulaReferences,
   cellKey,
   colIndexToLetter,
   coordsToAddress,
   findMergeForCell,
-  letterToColIndex,
   normalizeRange,
-  parseA1Range,
   parseCellKey,
   rangeToA1,
 } from './utils/cellCoords';
@@ -64,6 +61,7 @@ import {
   pasteClipboardIntoSheet,
   refreshPivotSheetInWorkbook,
   renameSheetInWorkbook,
+  sortSheetColumn,
 } from './utils/sheetOperations';
 import {
   WorkbookVersionSnapshot,
@@ -264,7 +262,7 @@ export function App() {
   useEffect(() => {
     const timer = setTimeout(() => {
       void persistWorkbookNow(workbook, { showSuccessToast: false });
-    }, 600);
+    }, 1200);
     return () => clearTimeout(timer);
   }, [workbook, persistWorkbookNow]);
 
@@ -907,70 +905,7 @@ export function App() {
   // Sort Column
   const handleSortColumn = (sortCol: number, dir: 'asc' | 'desc') => {
     if (checkProtected()) return;
-    updateActiveSheet((s) => {
-      // Find contiguous data rows starting from row 1 (keep row 0 as header if autoFilter or row 0 has text)
-      const startRow = s.autoFilter?.enabled ? s.autoFilter.headerRow + 1 : 1;
-      const rowIndices: number[] = [];
-      let maxCol = 0;
-
-      for (const k of Object.keys(s.cells)) {
-        const { row, col } = parseCellKey(k);
-        if (col > maxCol) maxCol = col;
-        if (row >= startRow && s.cells[k]?.raw && !rowIndices.includes(row)) {
-          // Exclude explicit TOTAL row if labeled TOTAL
-          const firstCell = (s.cells[cellKey(row, 0)]?.raw || '').toUpperCase();
-          if (firstCell === 'TOTAL' || firstCell === 'TOTAL GERAL') continue;
-          rowIndices.push(row);
-        }
-      }
-      if (rowIndices.length < 2) return s;
-
-      rowIndices.sort((a, b) => a - b);
-      const minR = rowIndices[0];
-      const maxR = rowIndices[rowIndices.length - 1];
-
-      const rowSnapshots: Array<{ origRow: number; rowCells: Record<number, CellData>; sortVal: string | number }> = [];
-      for (let r = minR; r <= maxR; r++) {
-        const rowCells: Record<number, CellData> = {};
-        for (let c = 0; c <= maxCol; c++) {
-          const cell = s.cells[cellKey(r, c)];
-          if (cell) rowCells[c] = cell;
-        }
-        const ev = activeEvaluatedMap[cellKey(r, sortCol)];
-        const val = typeof ev?.value === 'number' ? ev.value : ev?.formatted ?? '';
-        rowSnapshots.push({ origRow: r, rowCells, sortVal: val });
-      }
-
-      rowSnapshots.sort((a, b) => {
-        let cmp = 0;
-        if (typeof a.sortVal === 'number' && typeof b.sortVal === 'number') {
-          cmp = a.sortVal - b.sortVal;
-        } else {
-          cmp = String(a.sortVal).localeCompare(String(b.sortVal), 'pt-BR');
-        }
-        return dir === 'asc' ? cmp : -cmp;
-      });
-
-      const nextCells = { ...s.cells };
-      for (let r = minR; r <= maxR; r++) {
-        for (let c = 0; c <= maxCol; c++) {
-          delete nextCells[cellKey(r, c)];
-        }
-      }
-      rowSnapshots.forEach((snap, idx) => {
-        const targetRow = minR + idx;
-        const delta = targetRow - snap.origRow;
-        for (const [cStr, cell] of Object.entries(snap.rowCells)) {
-          const c = Number(cStr);
-          const shiftedRaw = cell.raw.startsWith('=')
-            ? adjustFormulaReferences(cell.raw, delta, 0)
-            : cell.raw;
-          nextCells[cellKey(targetRow, c)] = { ...cell, raw: shiftedRaw };
-        }
-      });
-
-      return { ...s, cells: nextCells };
-    });
+    updateActiveSheet((s) => sortSheetColumn(s, activeEvaluatedMap, sortCol, dir));
     showToast(`Ordenado por coluna ${colIndexToLetter(sortCol)} (${dir === 'asc' ? 'A-Z' : 'Z-A'})`);
   };
 
@@ -1859,254 +1794,31 @@ export function App() {
             onClose={() => setShowAiPanel(false)}
             canUndo={history.past.length > 0}
             onUndoLast={handleUndo}
-            buildSheetContext={() => {
-              // Build clean tabular markdown of active sheet (rows with data + column letters)
-              let maxR = 0;
-              let maxC = 0;
-              for (const k of Object.keys(activeSheet.cells)) {
-                if (!activeSheet.cells[k]?.raw) continue;
-                const { row, col } = parseCellKey(k);
-                if (row > maxR) maxR = row;
-                if (col > maxC) maxC = col;
-              }
-              maxR = Math.min(maxR, 60);
-              maxC = Math.min(maxC, 20);
-
-              const rowsText: string[] = [];
-              const colLetters = Array.from({ length: maxC + 1 }, (_, c) => colIndexToLetter(c));
-              rowsText.push(`Linha | ${colLetters.join(' | ')}`);
-
-              for (let r = 0; r <= maxR; r++) {
-                const rowCells: string[] = [];
-                let hasAny = false;
-                for (let c = 0; c <= maxC; c++) {
-                  const k = cellKey(r, c);
-                  const raw = activeSheet.cells[k]?.raw || '';
-                  const fmt = activeEvaluatedMap[k]?.formatted || '';
-                  if (raw) hasAny = true;
-                  if (raw.startsWith('=')) {
-                    rowCells.push(`${fmt} [fórmula: ${raw}]`);
-                  } else {
-                    rowCells.push(fmt || raw);
-                  }
-                }
-                if (hasAny) {
-                  rowsText.push(`${r + 1} | ${rowCells.join(' | ')}`);
-                }
-              }
-
-              const otherSheetsSummary = workbook.sheets
-                .filter((s) => s.id !== activeSheet.id)
-                .map((s) => {
-                  const headers: string[] = [];
-                  for (let c = 0; c < s.colCount; c++) {
-                    const h = s.cells[cellKey(0, c)]?.raw;
-                    if (h) headers.push(`${colIndexToLetter(c)}1:${h}`);
-                  }
-                  return `- "${s.name}": cabeçalhos [${headers.join(', ')}]`;
-                })
-                .join('\n');
-
-              return {
-                workbookTitle: workbook.title,
-                activeSheetName: activeSheet.name,
-                activeCell: coordsToAddress(activeCell.row, activeCell.col),
-                selection: rangeToA1(selection),
-                tableMarkdown: rowsText.join('\n'),
-                otherSheetsSummary,
-              };
-            }}
+            buildSheetContext={() =>
+              buildSheetContext({
+                workbook,
+                activeSheet,
+                evaluatedMap: activeEvaluatedMap,
+                activeCell,
+                selection,
+              })
+            }
             onApplyAgentActions={(resp: AIAgentResponse) => {
-              const summary: string[] = [];
-              const hasMutations =
-                (resp.setCells && resp.setCells.length > 0) ||
-                !!resp.createChart ||
-                !!resp.addConditionalRule;
-
-              if (hasMutations && !activeSheet.protected) {
-                updateActiveSheet((s) => {
-                  const nextCells = { ...s.cells };
-                  const nextColWidths = { ...s.colWidths };
-                  let maxRowSeen = s.rowCount;
-                  let maxColSeen = s.colCount;
-
-                  if (resp.setCells && resp.setCells.length > 0) {
-                    let count = 0;
-                    for (const patch of resp.setCells) {
-                      const coords = addressToCoords(patch.cell);
-                      if (!coords) continue;
-                      if (coords.row >= maxRowSeen) maxRowSeen = coords.row + 10;
-                      if (coords.col >= maxColSeen) maxColSeen = coords.col + 5;
-                      const k = cellKey(coords.row, coords.col);
-                      const prev = nextCells[k] || { raw: '' };
-                      const nextStyle: CellStyle = { ...(prev.style || {}) };
-                      if (patch.bold !== undefined) nextStyle.bold = patch.bold;
-                      if (patch.numberFormat) nextStyle.numberFormat = patch.numberFormat;
-                      if (patch.backgroundColor) nextStyle.backgroundColor = patch.backgroundColor;
-                      if (patch.textColor) nextStyle.color = patch.textColor;
-                      nextCells[k] = {
-                        ...prev,
-                        raw: patch.value,
-                        style: nextStyle,
-                      };
-                      if (!nextColWidths[coords.col]) {
-                        nextColWidths[coords.col] = 140;
-                      }
-                      count++;
-                    }
-                    if (count > 0) summary.push(`${count} célula(s) atualizada(s)`);
-                  }
-
-                  const nextCharts = [...s.charts];
-                  if (resp.createChart) {
-                    const chartType: ChartType = [
-                      'column',
-                      'bar',
-                      'line',
-                      'area',
-                      'pie',
-                      'doughnut',
-                    ].includes(resp.createChart.chartType)
-                      ? resp.createChart.chartType
-                      : 'column';
-                    const newChart: ChartConfig = {
-                      id: `chart-ai-${Date.now()}`,
-                      title: resp.createChart.title || 'Gráfico Gemini',
-                      type: chartType,
-                      labelRange: resp.createChart.labelRange,
-                      dataRange: resp.createChart.dataRange,
-                      x: 100 + (nextCharts.length % 3) * 30,
-                      y: 120 + (nextCharts.length % 3) * 30,
-                      width: 490,
-                      height: 290,
-                    };
-                    nextCharts.push(newChart);
-                    setSelectedChartId(newChart.id);
-                    summary.push(`Gráfico "${newChart.title}" criado`);
-                  }
-
-                  const nextRules = [...s.conditionalRules];
-                  if (resp.addConditionalRule) {
-                    const parsedRng = parseA1Range(resp.addConditionalRule.range);
-                    if (parsedRng) {
-                      const presetColors = {
-                        sky: { bg: '#E0F2FE', fg: '#0369A1' },
-                        mint: { bg: '#DCFCE7', fg: '#15803D' },
-                        amber: { bg: '#FEF3C7', fg: '#B45309' },
-                        rose: { bg: '#FEE2E2', fg: '#B91C1C' },
-                      }[resp.addConditionalRule.preset || 'sky'] || {
-                        bg: '#E0F2FE',
-                        fg: '#0369A1',
-                      };
-                      nextRules.push({
-                        id: `cr-ai-${Date.now()}`,
-                        range: parsedRng,
-                        type: resp.addConditionalRule.ruleType,
-                        value: resp.addConditionalRule.value,
-                        backgroundColor: presetColors.bg,
-                        textColor: presetColors.fg,
-                        bold: true,
-                      });
-                      summary.push(`Formatação condicional em ${resp.addConditionalRule.range}`);
-                    }
-                  }
-
-                  return {
-                    ...s,
-                    rowCount: maxRowSeen,
-                    colCount: maxColSeen,
-                    cells: nextCells,
-                    colWidths: nextColWidths,
-                    charts: nextCharts,
-                    conditionalRules: nextRules,
-                  };
+              const res = applyAgentActions(workbook, resp);
+              if (res.workbook !== workbook) {
+                commitWorkbookChange(() => res.workbook);
+              }
+              if (res.newChartId) {
+                setSelectedChartId(res.newChartId);
+              }
+              if (res.selectRange) {
+                setSelection(res.selectRange);
+                setActiveCell({
+                  row: res.selectRange.startRow,
+                  col: res.selectRange.startCol,
                 });
               }
-
-              if (resp.sortColumn) {
-                const colIdx = letterToColIndex(resp.sortColumn.column);
-                if (colIdx >= 0) {
-                  handleSortColumn(colIdx, resp.sortColumn.direction);
-                  summary.push(
-                    `Coluna ${resp.sortColumn.column} classificada (${
-                      resp.sortColumn.direction === 'asc' ? 'A-Z' : 'Z-A'
-                    })`
-                  );
-                }
-              }
-
-              if (resp.createSheet) {
-                const cellsMap: CellMap = {};
-                const colWidths: Record<number, number> = {};
-                let maxRow = 60;
-                let maxCol = 16;
-                for (const patch of resp.createSheet.cells) {
-                  const coords = addressToCoords(patch.cell);
-                  if (!coords) continue;
-                  if (coords.row >= maxRow) maxRow = coords.row + 15;
-                  if (coords.col >= maxCol) maxCol = coords.col + 5;
-                  cellsMap[cellKey(coords.row, coords.col)] = {
-                    raw: patch.value,
-                    style: {
-                      bold: patch.bold,
-                      numberFormat: patch.numberFormat,
-                      backgroundColor: patch.backgroundColor,
-                      color: patch.textColor,
-                    },
-                  };
-                  if (!colWidths[coords.col]) colWidths[coords.col] = 150;
-                }
-                const charts: ChartConfig[] = resp.createSheet.chart
-                  ? [
-                      {
-                        id: `chart-sheet-${Date.now()}`,
-                        title: resp.createSheet.chart.title || 'Gráfico',
-                        type: resp.createSheet.chart.chartType || 'column',
-                        labelRange: resp.createSheet.chart.labelRange,
-                        dataRange: resp.createSheet.chart.dataRange,
-                        x: 40,
-                        y: 280,
-                        width: 490,
-                        height: 290,
-                      },
-                    ]
-                  : [];
-                const newSheet: Sheet = {
-                  id: `sheet-ai-${Date.now()}`,
-                  name: resp.createSheet.name || `Análise ${workbook.sheets.length + 1}`,
-                  tabColor: '#0284C7',
-                  rowCount: maxRow,
-                  colCount: maxCol,
-                  cells: cellsMap,
-                  colWidths,
-                  rowHeights: { 0: 32 },
-                  hiddenRows: [],
-                  hiddenCols: [],
-                  merges: [],
-                  conditionalRules: [],
-                  charts,
-                  freezePane: { rows: 1, cols: 0 },
-                  showGridlines: true,
-                  showHeaders: true,
-                  protected: false,
-                };
-                commitWorkbookChange((prev) => ({
-                  ...prev,
-                  activeSheetId: newSheet.id,
-                  sheets: [...prev.sheets, newSheet],
-                }));
-                summary.push(`Nova aba "${newSheet.name}" criada`);
-              }
-
-              if (resp.selectRange) {
-                const rng = parseA1Range(resp.selectRange);
-                if (rng) {
-                  setSelection(rng);
-                  setActiveCell({ row: rng.startRow, col: rng.startCol });
-                }
-              }
-
-              return summary;
+              return res.summary;
             }}
           />
         )}

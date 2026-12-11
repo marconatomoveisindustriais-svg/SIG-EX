@@ -2217,12 +2217,105 @@ export function evaluateWorkbook(workbook: Workbook): Record<string, Record<stri
     return res;
   }
 
+  const MAX_PREPASS_RANGE_CELLS = 2000;
+  const preVisited = new Set<string>();
+  const inPreStack = new Set<string>();
+
+  function preEvaluateDependencies(startSheet: Sheet, startRow: number, startCol: number) {
+    const startKey = `${startSheet.id}:${cellKey(startRow, startCol)}`;
+    if (cache.has(startKey) || preVisited.has(startKey)) return;
+
+    interface PreStackFrame {
+      sheet: Sheet;
+      row: number;
+      col: number;
+      cacheKey: string;
+      expanded: boolean;
+    }
+
+    const stack: PreStackFrame[] = [
+      { sheet: startSheet, row: startRow, col: startCol, cacheKey: startKey, expanded: false },
+    ];
+
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      if (cache.has(top.cacheKey)) {
+        inPreStack.delete(top.cacheKey);
+        stack.pop();
+        continue;
+      }
+
+      const k = cellKey(top.row, top.col);
+      const cell = top.sheet.cells[k];
+      if (!cell || !cell.raw || !cell.raw.startsWith('=')) {
+        evalCell(top.sheet, top.row, top.col);
+        preVisited.add(top.cacheKey);
+        inPreStack.delete(top.cacheKey);
+        stack.pop();
+        continue;
+      }
+
+      if (!top.expanded) {
+        top.expanded = true;
+        inPreStack.add(top.cacheKey);
+        preVisited.add(top.cacheKey);
+
+        const refs = extractFormulaReferences(cell.raw);
+        for (let i = refs.length - 1; i >= 0; i--) {
+          const ref = refs[i];
+          const targetSheet = ref.sheetName
+            ? sheetByName.get(ref.sheetName.toLowerCase())
+            : top.sheet;
+          if (!targetSheet) continue;
+
+          const rowSpan = ref.endRow - ref.startRow + 1;
+          const colSpan = ref.endCol - ref.startCol + 1;
+          if (rowSpan * colSpan > MAX_PREPASS_RANGE_CELLS) continue;
+
+          for (let r = ref.endRow; r >= ref.startRow; r--) {
+            for (let c = ref.endCol; c >= ref.startCol; c--) {
+              const depK = cellKey(r, c);
+              const depCacheKey = `${targetSheet.id}:${depK}`;
+              if (
+                cache.has(depCacheKey) ||
+                inPreStack.has(depCacheKey) ||
+                preVisited.has(depCacheKey)
+              ) {
+                continue;
+              }
+              const depCell = targetSheet.cells[depK];
+              if (!depCell || !depCell.raw.startsWith('=')) {
+                evalCell(targetSheet, r, c);
+                preVisited.add(depCacheKey);
+                continue;
+              }
+              stack.push({
+                sheet: targetSheet,
+                row: r,
+                col: c,
+                cacheKey: depCacheKey,
+                expanded: false,
+              });
+            }
+          }
+        }
+      } else {
+        stack.pop();
+        inPreStack.delete(top.cacheKey);
+        evalCell(top.sheet, top.row, top.col);
+      }
+    }
+  }
+
   for (const sheet of workbook.sheets) {
     for (const [k, cell] of Object.entries(sheet.cells)) {
       if (!cell) continue;
       const parts = k.split(',');
       const r = Number(parts[0]);
       const c = Number(parts[1]);
+      if (cell.raw.startsWith('=')) {
+        preEvaluateDependencies(sheet, r, c);
+      }
       const ev = evalCell(sheet, r, c);
       result[sheet.id][k] = {
         value: ev.value,
