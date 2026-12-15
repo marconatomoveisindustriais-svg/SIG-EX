@@ -1432,8 +1432,6 @@ export function App() {
         onSelectTab={setActiveTab}
         workbookTitle={workbook.title}
         onRenameWorkbook={(title) => setWorkbook((w) => ({ ...w, title }))}
-        themeAccent={workbook.themeAccent}
-        onChangeThemeAccent={(themeAccent) => setWorkbook((w) => ({ ...w, themeAccent }))}
         pageSetup={workbook.pageSetup}
         onChangePageSetup={(pageSetup) => setWorkbook((w) => ({ ...w, pageSetup }))}
         sheet={activeSheet}
@@ -1804,9 +1802,12 @@ export function App() {
               })
             }
             onApplyAgentActions={(resp: AIAgentResponse) => {
-              const res = applyAgentActions(workbook, resp);
-              if (res.workbook !== workbook) {
-                commitWorkbookChange(() => res.workbook);
+              const base = latestWorkbookRef.current;
+              const res = applyAgentActions(base, resp);
+              if (res.workbook !== base) {
+                commitWorkbookChange((prev) =>
+                  prev === base ? res.workbook : applyAgentActions(prev, resp).workbook
+                );
               }
               if (res.newChartId) {
                 setSelectedChartId(res.newChartId);

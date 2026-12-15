@@ -28,6 +28,9 @@ import {
   rangeToA1,
 } from './cellCoords';
 import { parseRawToPrimitive } from './formatters';
+import { sanitizeSheetNameBase } from './sheetNames';
+
+export { sanitizeSheetNameBase } from './sheetNames';
 
 export type CsvDelimiter = ';' | ',' | '\t';
 
@@ -702,15 +705,6 @@ export function sanitizeHyperlink(rawUrl?: string): string | undefined {
     return cleaned;
   }
   return undefined;
-}
-
-export function sanitizeSheetNameBase(rawName: string): string {
-  let clean = rawName
-    .replace(/[\\/?*[\]:]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!clean) clean = 'Planilha';
-  return clean.slice(0, 31).trim() || 'Planilha';
 }
 
 export function sanitizeSheetName(rawName: string, usedNames: Set<string>): string {
@@ -2119,12 +2113,44 @@ function decodeCsvBytes(bytes: Uint8Array): string {
   }
 }
 
+function exceedsCsvRowLimit(text: string, maxRows: number): boolean {
+  let rows = 0;
+  let inQuotes = false;
+  let hasContentInRow = false;
+  const start = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+
+  for (let i = start; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    if (ch === 34) {
+      hasContentInRow = true;
+      if (inQuotes && text.charCodeAt(i + 1) === 34) {
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (!inQuotes && (ch === 10 || ch === 13)) {
+      if (ch === 13 && text.charCodeAt(i + 1) === 10) i++;
+      rows++;
+      if (rows > maxRows) return true;
+      hasContentInRow = false;
+    } else {
+      hasContentInRow = true;
+    }
+  }
+
+  if (hasContentInRow) rows++;
+  return rows > maxRows;
+}
+
 function importCsvBytesToWorkbook(
   bytes: Uint8Array,
   filename: string,
   options: CsvImportOptions = {}
 ): Workbook {
   const text = decodeCsvBytes(bytes);
+  if (exceedsCsvRowLimit(text, MAX_IMPORT_ROWS)) {
+    throw new Error(IMPORT_DIMENSION_LIMIT_ERROR);
+  }
   const delimiter: CsvDelimiter =
     options.delimiter && options.delimiter !== 'auto'
       ? options.delimiter
@@ -2481,6 +2507,7 @@ export function importBufferToWorkbook(
       cellNF: true,
       cellStyles: true,
       cellDates: false,
+      sheetRows: MAX_IMPORT_ROWS + 1,
     });
   } catch {
     throw new Error('Não foi possível ler a pasta de trabalho. O arquivo pode estar corrompido.');

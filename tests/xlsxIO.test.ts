@@ -425,3 +425,38 @@ test('7. CSV formula injection protection preserves legitimate negative numbers'
   assert.equal(rows[0][5], '-123,45');
   assert.equal(rows[0][6], '-20');
 });
+
+test('8. XLSX com exatamente 100.000 linhas importa e com 100.002 linhas lança erro de limite', () => {
+  const xlsxLib: typeof XLSX = (XLSX as unknown as { utils?: typeof XLSX.utils }).utils
+    ? XLSX
+    : (XLSX as unknown as { default?: typeof XLSX }).default || XLSX;
+
+  const data100k: number[][] = new Array(100_000);
+  for (let i = 0; i < 100_000; i++) {
+    data100k[i] = [i + 1];
+  }
+  const wbOk = xlsxLib.utils.book_new();
+  const wsOk = xlsxLib.utils.aoa_to_sheet(data100k);
+  xlsxLib.utils.book_append_sheet(wbOk, wsOk, 'Dados');
+  const bufOk = xlsxLib.write(wbOk, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+
+  const importedOk = importBufferToWorkbook(bufOk, '100k.xlsx');
+  assert.equal(importedOk.sheets[0].cells[cellKey(0, 0)]?.raw, '1');
+  assert.equal(importedOk.sheets[0].cells[cellKey(99_999, 0)]?.raw, '100000');
+
+  const data100kPlus2 = [...data100k, [100_001], [100_002]];
+  const wbTooTall = xlsxLib.utils.book_new();
+  const wsTooTall = xlsxLib.utils.aoa_to_sheet(data100kPlus2);
+  xlsxLib.utils.book_append_sheet(wbTooTall, wsTooTall, 'Dados');
+  const bufTooTall = xlsxLib.write(wbTooTall, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+
+  assert.throws(
+    () => importBufferToWorkbook(bufTooTall, '100k_plus_2.xlsx'),
+    /grande demais/i
+  );
+
+  // CSV no limite exato (100.000 linhas com quebra final) também importa
+  const csv100k = `${Array.from({ length: 100_000 }, (_, i) => String(i + 1)).join('\n')}\n`;
+  const importedCsv = importBufferToWorkbook(new TextEncoder().encode(csv100k), '100k.csv');
+  assert.equal(importedCsv.sheets[0].cells[cellKey(99_999, 0)]?.raw, '100000');
+});

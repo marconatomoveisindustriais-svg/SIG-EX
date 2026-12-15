@@ -1290,6 +1290,9 @@ export function sortSheetColumn(
     return dir === 'asc' ? cmp : -cmp;
   });
 
+  const orderChanged = rowSnapshots.some((snap, idx) => snap.origRow !== minR + idx);
+  if (!orderChanged) return sheet;
+
   const nextCells = { ...sheet.cells };
   for (let r = minR; r <= maxR; r++) {
     for (let c = 0; c <= maxCol; c++) {

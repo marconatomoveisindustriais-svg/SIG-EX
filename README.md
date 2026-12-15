@@ -21,8 +21,10 @@ Planilha inteligente estilo Excel construída com React 19, TypeScript, Vite, Ex
    PORT=3000
    GEMINI_API_KEY=sua_chave_aqui
    GEMINI_MODEL=gemini-4-hydrogen
+   # Em hospedagem atrás de proxy reverso (ex.: Cloud Run), habilite:
+   TRUST_PROXY=1
    ```
-   > **Segurança**: `GEMINI_API_KEY` é usada exclusivamente pelo servidor Express (`server.ts`) e nunca é enviada ao navegador.
+   > **Segurança**: `GEMINI_API_KEY` é usada exclusivamente pelo servidor Express (`server.ts`) e nunca é enviada ao navegador. Por padrão o `trust proxy` fica desativado para evitar spoofing de `X-Forwarded-For`; em hospedagem com proxy reverso, defina `TRUST_PROXY=1` para que o rate limit do `/api/ai-agent` isole cada usuário corretamente.
 
 ## Scripts Disponíveis
 

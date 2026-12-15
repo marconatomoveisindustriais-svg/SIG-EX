@@ -17,7 +17,7 @@ import {
   parseA1Range,
 } from './cellCoords';
 import { makeUniqueSheetName, sortSheetColumn } from './sheetOperations';
-import { sanitizeSheetNameBase } from './xlsxIO';
+import { sanitizeSheetNameBase } from './sheetNames';
 
 export interface AICellPatch {
   cell: string;
@@ -335,10 +335,14 @@ export function applyAgentActions(
             ...nextWorkbook,
             sheets: nextWorkbook.sheets.map((s) => (s.id === activeSheet.id ? updatedSheet : s)),
           };
+          summary.push(
+            `Coluna ${resp.sortColumn.column} classificada (${dir === 'asc' ? 'A-Z' : 'Z-A'})`
+          );
+        } else {
+          summary.push(
+            `Coluna ${resp.sortColumn.column}: nada para ordenar (menos de 2 linhas de dados ou já ordenada).`
+          );
         }
-        summary.push(
-          `Coluna ${resp.sortColumn.column} classificada (${dir === 'asc' ? 'A-Z' : 'Z-A'})`
-        );
       }
     }
 
@@ -452,6 +456,7 @@ export function applyAgentActions(
         activeSheetId: lastCreatedSheetId,
         sheets: workingSheets,
       };
+      selectRange = undefined;
     }
   }
 

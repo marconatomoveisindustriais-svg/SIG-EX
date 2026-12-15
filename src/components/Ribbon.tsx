@@ -74,7 +74,6 @@ import {
   PageSetup,
   RibbonTab,
   Sheet,
-  ThemeAccent,
 } from '../types/spreadsheet';
 
 interface RibbonProps {
@@ -82,8 +81,6 @@ interface RibbonProps {
   onSelectTab: (tab: RibbonTab) => void;
   workbookTitle: string;
   onRenameWorkbook: (title: string) => void;
-  themeAccent: ThemeAccent;
-  onChangeThemeAccent: (accent: ThemeAccent) => void;
   pageSetup: PageSetup;
   onChangePageSetup: (ps: PageSetup) => void;
   sheet: Sheet;
@@ -179,8 +176,6 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
     onSelectTab,
     workbookTitle,
     onRenameWorkbook,
-    themeAccent,
-    onChangeThemeAccent,
     pageSetup,
     onChangePageSetup,
     sheet,
@@ -193,10 +188,6 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
     tracePrecedents,
     zoom,
   } = props;
-
-  // Mantém compatibilidade com props de workbook sem exibir seletor de tema no menu
-  void themeAccent;
-  void onChangeThemeAccent;
 
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [commandQuery, setCommandQuery] = useState('');

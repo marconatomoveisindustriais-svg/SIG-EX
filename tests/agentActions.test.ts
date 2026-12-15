@@ -155,3 +155,79 @@ test('applyAgentActions: ignora endereços fora do limite (linha > 5000 ou colun
   assert.equal(res.workbook.sheets[0].cells[cellKey(0, 100)], undefined);
   assert.equal(res.workbook.sheets[0].cells[cellKey(5000, 0)], undefined);
 });
+
+test('applyAgentActions: preserva edições concorrentes feitas após o início da consulta IA', () => {
+  const original = createBlankWorkbook();
+  original.sheets[0].cells[cellKey(0, 0)] = { raw: 'SKU' };
+
+  // Usuário edita Z10 enquanto a requisição ao servidor está em andamento
+  const editedDuringWait = {
+    ...original,
+    sheets: original.sheets.map((s, idx) =>
+      idx === 0
+        ? {
+            ...s,
+            cells: {
+              ...s.cells,
+              [cellKey(9, 25)]: { raw: 'Edição do usuário durante espera' },
+            },
+          }
+        : s
+    ),
+  };
+
+  const res = applyAgentActions(editedDuringWait, {
+    reply: 'Preenchi A2',
+    setCells: [{ cell: 'A2', value: 'ITEM-001' }],
+  });
+
+  // Edição do usuário em Z10 preservada e ação da IA aplicada sobre o estado mais recente
+  assert.equal(
+    res.workbook.sheets[0].cells[cellKey(9, 25)]?.raw,
+    'Edição do usuário durante espera'
+  );
+  assert.equal(res.workbook.sheets[0].cells[cellKey(1, 0)]?.raw, 'ITEM-001');
+  // Workbook original permanece imutável (função pura)
+  assert.equal(editedDuringWait.sheets[0].cells[cellKey(1, 0)], undefined);
+});
+
+test('applyAgentActions: não devolve selectRange quando createSheet cria nova aba', () => {
+  const wb = createBlankWorkbook();
+  const res = applyAgentActions(wb, {
+    reply: 'Nova aba criada',
+    createSheet: {
+      name: 'Resumo',
+      cells: [{ cell: 'A1', value: 'Total' }],
+    },
+    selectRange: 'A1:B5',
+  });
+
+  assert.equal(res.workbook.sheets.length, 2);
+  assert.equal(res.workbook.activeSheetId, res.workbook.sheets[1].id);
+  assert.equal(res.selectRange, undefined);
+});
+
+test('applyAgentActions: sortColumn informa quando não há linhas para ordenar ou já está ordenada', () => {
+  const wb = createBlankWorkbook();
+  wb.sheets[0].cells[cellKey(0, 0)] = { raw: 'Valor' };
+  wb.sheets[0].cells[cellKey(1, 0)] = { raw: '10' };
+  wb.sheets[0].cells[cellKey(2, 0)] = { raw: '20' };
+
+  const alreadySorted = applyAgentActions(wb, {
+    reply: 'Ordenado',
+    sortColumn: { column: 'A', direction: 'asc' },
+  });
+  assert.ok(
+    alreadySorted.summary.includes(
+      'Coluna A: nada para ordenar (menos de 2 linhas de dados ou já ordenada).'
+    )
+  );
+
+  const reversed = applyAgentActions(wb, {
+    reply: 'Invertido',
+    sortColumn: { column: 'A', direction: 'desc' },
+  });
+  assert.ok(reversed.summary.includes('Coluna A classificada (Z-A)'));
+  assert.equal(reversed.workbook.sheets[0].cells[cellKey(1, 0)]?.raw, '20');
+  assert.equal(reversed.workbook.sheets[0].cells[cellKey(2, 0)]?.raw, '10');
+});

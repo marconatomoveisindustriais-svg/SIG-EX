@@ -11,88 +11,26 @@ import {
   Type,
 } from '@google/genai';
 
+import {
+  type AgentCellPatchAction,
+  type AgentChartAction,
+  type AgentConditionalAction,
+  type AgentCreateSheetAction,
+  type CollectedActions,
+  type RateLimitEntry,
+  capCollectedActions,
+  checkAiRateLimit,
+  parseTrustProxySetting,
+  sanitizeAgentRequestBody,
+} from './src/server/aiAgentHelpers';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
 
-const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_REQUESTS = 20;
-const rateLimitStore = new Map<string, { count: number; windowStart: number }>();
-
-function checkAiRateLimit(ip: string, now = Date.now()): boolean {
-  for (const [key, entry] of rateLimitStore.entries()) {
-    if (now - entry.windowStart >= RATE_LIMIT_WINDOW_MS) {
-      rateLimitStore.delete(key);
-    }
-  }
-  const current = rateLimitStore.get(ip);
-  if (!current || now - current.windowStart >= RATE_LIMIT_WINDOW_MS) {
-    rateLimitStore.set(ip, { count: 1, windowStart: now });
-    return true;
-  }
-  if (current.count >= RATE_LIMIT_MAX_REQUESTS) {
-    return false;
-  }
-  current.count += 1;
-  return true;
-}
-
-interface AgentHistoryItem {
-  role: 'user' | 'assistant';
-  text: string;
-}
-
-interface SheetContextPayload {
-  workbookTitle: string;
-  activeSheetName: string;
-  activeCell: string;
-  selection: string;
-  tableMarkdown: string;
-  otherSheetsSummary: string;
-}
-
-type AgentChartAction = {
-  title: string;
-  chartType: string;
-  labelRange: string;
-  dataRange: string;
-};
-
-type AgentConditionalAction = {
-  range: string;
-  ruleType: string;
-  value: string;
-  preset: string;
-};
-
-type AgentCellPatchAction = {
-  cell: string;
-  value: string;
-  bold?: boolean;
-  numberFormat?: string;
-  backgroundColor?: string;
-  textColor?: string;
-};
-
-type AgentCreateSheetAction = {
-  name: string;
-  cells: AgentCellPatchAction[];
-  chart?: AgentChartAction;
-};
-
-interface CollectedActions {
-  setCells: AgentCellPatchAction[];
-  createCharts: AgentChartAction[];
-  conditionalRules: AgentConditionalAction[];
-  sortColumn?: {
-    column: string;
-    direction: 'asc' | 'desc';
-  };
-  createSheets: AgentCreateSheetAction[];
-  selectRange?: string;
-}
+const rateLimitStore = new Map<string, RateLimitEntry>();
 
 const setCellsTool: FunctionDeclaration = {
   name: 'set_cells',
@@ -274,12 +212,18 @@ function getGeminiClient() {
 
 async function createServer() {
   const app = express();
+  const trustProxy = parseTrustProxySetting(process.env.TRUST_PROXY);
+  if (trustProxy !== undefined) {
+    app.set('trust proxy', trustProxy);
+  }
   app.use(express.json({ limit: '2mb' }));
 
   app.post('/api/ai-agent', async (req, res) => {
     try {
       const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-      if (!checkAiRateLimit(clientIp)) {
+      const rateCheck = checkAiRateLimit(rateLimitStore, clientIp);
+      if (!rateCheck.allowed) {
+        res.setHeader('Retry-After', String(rateCheck.retryAfterSeconds));
         res.status(429).json({ error: 'Muitas solicitações. Aguarde um instante.' });
         return;
       }
@@ -289,59 +233,13 @@ async function createServer() {
         return;
       }
 
-      if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
-        res.status(400).json({ error: 'Corpo da requisição inválido.' });
+      const parsedBody = sanitizeAgentRequestBody(req.body);
+      if (!parsedBody.ok) {
+        res.status(400).json({ error: parsedBody.error });
         return;
       }
 
-      const { message, history = [], sheetContext } = req.body as {
-        message?: unknown;
-        history?: unknown;
-        sheetContext?: unknown;
-      };
-
-      if (typeof message !== 'string' || message.trim().length === 0) {
-        res.status(400).json({ error: 'Mensagem inválida.' });
-        return;
-      }
-      if (message.length > 16000) {
-        res.status(400).json({ error: 'Mensagem excede o tamanho máximo permitido.' });
-        return;
-      }
-
-      if (!sheetContext || typeof sheetContext !== 'object' || Array.isArray(sheetContext)) {
-        res.status(400).json({ error: 'Contexto da planilha inválido.' });
-        return;
-      }
-
-      if (history !== undefined && !Array.isArray(history)) {
-        res.status(400).json({ error: 'Histórico inválido.' });
-        return;
-      }
-
-      const rawContext = sheetContext as Partial<SheetContextPayload>;
-      const safeContext: SheetContextPayload = {
-        workbookTitle: String(rawContext.workbookTitle ?? 'Planilha.xlsx').slice(0, 200),
-        activeSheetName: String(rawContext.activeSheetName ?? 'Plan1').slice(0, 100),
-        activeCell: String(rawContext.activeCell ?? 'A1').slice(0, 32),
-        selection: String(rawContext.selection ?? 'A1').slice(0, 64),
-        tableMarkdown: String(rawContext.tableMarkdown ?? ''),
-        otherSheetsSummary: String(rawContext.otherSheetsSummary ?? ''),
-      };
-
-      const safeHistory: AgentHistoryItem[] = Array.isArray(history)
-        ? history
-            .filter(
-              (item): item is AgentHistoryItem =>
-                Boolean(item) &&
-                typeof item === 'object' &&
-                (item as AgentHistoryItem).text !== undefined &&
-                typeof (item as AgentHistoryItem).text === 'string' &&
-                ((item as AgentHistoryItem).role === 'user' ||
-                  (item as AgentHistoryItem).role === 'assistant')
-            )
-            .slice(-8)
-        : [];
+      const { message, history: safeHistory, sheetContext: safeContext } = parsedBody;
 
       const ai = getGeminiClient();
 
@@ -492,15 +390,17 @@ ${safeContext.otherSheetsSummary ? `OUTRAS ABAS DO ARQUIVO:\n${safeContext.other
             : 'Pronto! As alterações solicitadas foram aplicadas na sua planilha.';
       }
 
+      const capped = capCollectedActions(collected);
+
       res.json({
         reply: finalReply,
-        setCells: collected.setCells.length > 0 ? collected.setCells : undefined,
-        createCharts: collected.createCharts.length > 0 ? collected.createCharts : undefined,
+        setCells: capped.setCells.length > 0 ? capped.setCells : undefined,
+        createCharts: capped.createCharts.length > 0 ? capped.createCharts : undefined,
         conditionalRules:
-          collected.conditionalRules.length > 0 ? collected.conditionalRules : undefined,
-        sortColumn: collected.sortColumn,
-        createSheets: collected.createSheets.length > 0 ? collected.createSheets : undefined,
-        selectRange: collected.selectRange,
+          capped.conditionalRules.length > 0 ? capped.conditionalRules : undefined,
+        sortColumn: capped.sortColumn,
+        createSheets: capped.createSheets.length > 0 ? capped.createSheets : undefined,
+        selectRange: capped.selectRange,
       });
     } catch (err: unknown) {
       console.error('AI Agent Error:', err);
